@@ -12,11 +12,19 @@ Get the latest build for Windows, macOS or Linux from [Releases](https://github.
 
 Keys are not included. You need to dump your own from your Switch.
 
+The builds aren't signed, so your OS may warn you the first time:
+
+- **Windows:** on the SmartScreen prompt, click **More info**, then **Run anyway**.
+- **macOS:** run `xattr -d com.apple.quarantine hactool-gui` in the extracted folder.
+- **Linux:** you need a GPU driver with Vulkan support.
+
 ## Usage
 
 1. Drop a file on the window, click the file area to browse, or paste a path with Ctrl+V.
-2. Set your keyset. `~/.switch/prod.keys` is used if it exists.
+2. Set your keyset. `~/.switch/prod.keys` is used if it exists. Your choice is remembered.
 3. Click **Info** or **Extract**.
+
+Extract writes to `<name>_out` next to the input file. You can change the output folder before extracting.
 
 The file type is detected from the extension. You can override it, along with a few hactool flags, under **Options**.
 
@@ -27,9 +35,10 @@ Some NCAs need a title key. If a ticket (`.tik`) sits next to the NCA, its key i
 | Ctrl+O | Open a file |
 | Ctrl+V | Paste a file path |
 | Ctrl+I | Info |
-| Ctrl+E | Extract |
+| Ctrl+E or Ctrl+Enter | Extract |
 | Esc | Stop |
 | Ctrl+L | Clear the log |
+| Tab / Shift+Tab | Next / previous field |
 
 Use Cmd instead of Ctrl on macOS.
 
@@ -49,4 +58,4 @@ You'll need a C compiler: MSVC on Windows, Xcode command line tools on macOS, gc
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-hactool is by SciresM and is licensed under ISC. It's included as a submodule in `vendor/hactool`, along with Mbed TLS (Apache-2.0). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+hactool is by SciresM and is licensed under ISC. It's included as a submodule in `vendor/hactool`, along with Mbed TLS (Apache-2.0). `vendor/xattr` is a patched copy of the [xattr](https://crates.io/crates/xattr) crate (MIT or Apache-2.0). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
