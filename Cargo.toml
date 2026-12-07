@@ -19,3 +19,7 @@ gpui = { version = "0.2.2", features = ["runtime_shaders"] }
 
 [build-dependencies]
 cc = "1.13.0"
+
+# xattr 0.2.3 (via gpui) uses libc::ENOATTR, which libc 0.2.190+ removed on Linux.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
