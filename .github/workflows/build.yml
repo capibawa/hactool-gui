@@ -1,0 +1,71 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: macos-latest
+            target: macos-arm64
+          - os: ubuntu-latest
+            target: linux-x64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libvulkan-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo build --release --locked
+
+      - name: Test bundled hactool
+        shell: bash
+        run: |
+          bin=target/release/hactool-gui
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          printf 'PFS0\0\0\0\0\0\0\0\0\0\0\0\0' > empty.nsp
+          "$bin" --hactool -t pfs0 -i empty.nsp | tee out.txt
+          grep -q "Number of files: *0" out.txt
+
+      - name: Package
+        shell: bash
+        run: |
+          version=${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+          dir="hactool-gui-$version-${{ matrix.target }}"
+          mkdir "$dir"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_LICENSES "$dir/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/hactool-gui.exe "$dir/"
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            cp target/release/hactool-gui "$dir/"
+            tar czf "$dir.tar.gz" "$dir"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hactool-gui-${{ matrix.target }}
+          path: |
+            hactool-gui-*.zip
+            hactool-gui-*.tar.gz

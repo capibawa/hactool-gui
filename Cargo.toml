@@ -1,0 +1,21 @@
+[package]
+name = "hactool-gui"
+version = "0.1.0"
+edition = "2024"
+description = "A desktop frontend for hactool"
+repository = "https://github.com/capibawa/hactool-gui"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["hactool", "switch", "gui", "gpui"]
+categories = ["gui"]
+
+[dependencies]
+gpui = "0.2.2"
+unicode-segmentation = "1.13.3"
+
+# Avoids needing Xcode's Metal toolchain to build.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+
+[build-dependencies]
+cc = "1.13.0"

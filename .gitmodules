@@ -1,0 +1,3 @@
+[submodule "vendor/hactool"]
+	path = vendor/hactool
+	url = https://github.com/SciresM/hactool.git
