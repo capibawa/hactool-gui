@@ -59,6 +59,7 @@ pub struct Request<'a> {
 
 pub fn build_args(req: &Request) -> Vec<String> {
     let mut args = vec![if req.out.is_some() { "-x" } else { "-i" }.to_string()];
+    args.push("--suppresskeys".into());
     if !req.keys.is_empty() {
         args.push(format!("--keyset={}", req.keys));
     }
@@ -114,7 +115,9 @@ pub fn display_command(args: &[String]) -> String {
     let quoted: Vec<String> = args
         .iter()
         .map(|a| {
-            if a.contains(' ') {
+            if a.starts_with("--titlekey=") {
+                "--titlekey=[redacted]".into()
+            } else if a.contains(' ') {
                 format!("\"{a}\"")
             } else {
                 a.clone()
@@ -186,6 +189,18 @@ impl Drop for Job {
     }
 }
 
+fn diagnostic(line: &str) -> &str {
+    if line.starts_with("[WARN]: Invalid title.keys content:") {
+        "[WARN]: Invalid entry in title.keys"
+    } else if line.starts_with("[WARN]: Failed to match key ") {
+        "[WARN]: Unrecognized key in keyset"
+    } else if line.starts_with("Key (") && line.ends_with(" hex digits!") {
+        "Invalid hexadecimal key in keyset or arguments"
+    } else {
+        line
+    }
+}
+
 fn pump(
     r: impl Read + Send + 'static,
     stderr: bool,
@@ -198,7 +213,7 @@ fn pump(
         let mut reader = BufReader::new(r);
         let mut buf = Vec::new();
         while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
-            let text = String::from_utf8_lossy(&buf).trim_end().to_string();
+            let text = diagnostic(String::from_utf8_lossy(&buf).trim_end()).to_string();
             buf.clear();
             // hactool warns about ~/.switch/prod.keys even when --keyset was given.
             if keyset_given
@@ -221,4 +236,29 @@ fn pump(
         }
         closed.fetch_add(1, Ordering::SeqCst);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_key_only_reaches_the_child() {
+        let key = "abcdef0123456789abcdef0123456789";
+        let args = build_args(&Request {
+            file: Path::new("example.nca"),
+            keys: "",
+            out: None,
+            intype: 0,
+            titlekey: key,
+            flags: Flags::default(),
+        });
+        assert!(args.contains(&format!("--titlekey={key}")));
+        assert!(args.iter().any(|arg| arg == "--suppresskeys"));
+        let display = display_command(&args);
+        assert!(display.contains("--titlekey=[redacted]"));
+        assert!(!display.contains(key));
+        let warning = format!("[WARN]: Invalid title.keys content: dummy, (value {key})");
+        assert!(!diagnostic(&warning).contains(key));
+    }
 }
