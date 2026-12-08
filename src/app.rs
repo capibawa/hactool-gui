@@ -18,7 +18,9 @@ use crate::runner::{
 };
 use crate::theme;
 use crate::ticket::{self, TitleKey};
-use crate::ui::{self, ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab};
+use crate::ui::{
+    self, ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab, tooltip,
+};
 use crate::validation::{KeyInputs, inspects_without_keys};
 
 actions!(
@@ -700,55 +702,56 @@ impl HactoolGui {
             );
         };
 
-        card.child(
-            div()
-                .size(px(42.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(rgb(theme::FIELD))
-                .text_color(rgb(theme::ACCENT))
-                .text_size(px(11.))
-                .font_weight(FontWeight::BOLD)
-                .child(file.ext.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(file.name.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(rgb(theme::MUTED))
-                        .child(file.dir.clone()),
-                ),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_color(rgb(theme::SUBTLE))
-                .child(file.size.clone()),
-        )
-        .child(
-            button("clear-file", "✕", ButtonStyle::Ghost, true).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.clear_file(cx);
-                },
-            )),
-        )
+        card.tooltip(tooltip(file.path.display().to_string()))
+            .child(
+                div()
+                    .size(px(42.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(rgb(theme::FIELD))
+                    .text_color(rgb(theme::ACCENT))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(file.ext.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .map(ui::single_line)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .map(ui::single_line)
+                            .text_size(px(12.))
+                            .text_color(rgb(theme::MUTED))
+                            .child(file.dir.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(theme::SUBTLE))
+                    .child(file.size.clone()),
+            )
+            .child(
+                button("clear-file", "✕", ButtonStyle::Ghost, true).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.clear_file(cx);
+                    },
+                )),
+            )
     }
 
     fn render_field_row(
@@ -811,7 +814,7 @@ impl HactoolGui {
             })
             .child(
                 div()
-                    .truncate()
+                    .map(ui::single_line)
                     .text_size(px(12.))
                     .text_color(rgb(theme::MUTED))
                     .child(self.options_summary(inputs, cx)),
@@ -957,7 +960,9 @@ impl HactoolGui {
             .pl(px(80.))
             .child(
                 div()
+                    .id("occupied")
                     .text_color(rgb(theme::WARN))
+                    .tooltip(tooltip(occupied.path.display().to_string()))
                     .child(format!("{name} already contains files.")),
             )
             .when_some(occupied.sibling.as_deref(), |d, sibling| {
@@ -1065,7 +1070,7 @@ impl HactoolGui {
                     .flex_1()
                     .min_w_0()
                     .px_2()
-                    .truncate()
+                    .map(ui::single_line)
                     .text_size(px(12.))
                     .text_color(rgb(theme::MUTED))
                     .child(detail),
@@ -1097,7 +1102,7 @@ impl HactoolGui {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .map(ui::single_line)
                         .text_color(rgb(theme::SUBTLE))
                         .child(row.label.clone()),
                 )
@@ -1436,9 +1441,11 @@ impl HactoolGui {
                     .when_some(error, |d, ix| {
                         d.child(
                             div()
+                                .id("first-error")
                                 .min_w_0()
-                                .truncate()
+                                .map(ui::single_line)
                                 .text_color(rgb(theme::ERR))
+                                .tooltip(tooltip(self.log[ix].text.clone()))
                                 .child(self.log[ix].text.clone()),
                         )
                     }),
@@ -1453,10 +1460,12 @@ impl HactoolGui {
             .when_some(open, |d, (out, label)| {
                 d.child(
                     div()
+                        .id("out-name")
                         .min_w_0()
                         .max_w(px(220.))
-                        .truncate()
+                        .map(ui::single_line)
                         .text_color(rgb(theme::MUTED))
+                        .tooltip(tooltip(out.display().to_string()))
                         .child(file_name(&out)),
                 )
                 .child(
@@ -1467,14 +1476,33 @@ impl HactoolGui {
     }
 }
 
+/// Dims the partition prefix (e.g. `secure:/`) and truncates only the name.
 fn path_cell(path: &str) -> impl IntoElement {
+    let (prefix, name) = match path.rfind('/') {
+        Some(i) => path.split_at(i + 1),
+        None => ("", path),
+    };
     div()
+        .id(SharedString::from(format!("path:{path}")))
+        .flex()
         .flex_1()
         .min_w_0()
-        .truncate()
         .font_family(theme::MONO_FONT)
         .text_size(px(12.))
-        .child(path.to_string())
+        .tooltip(tooltip(path.to_string()))
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme::MUTED))
+                .child(prefix.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(ui::single_line)
+                .child(name.to_string()),
+        )
 }
 
 fn panel() -> gpui::Div {

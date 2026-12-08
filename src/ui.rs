@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{
+    AnyView, App, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+};
 
 use crate::theme;
 
@@ -77,6 +79,30 @@ pub fn focusable(el: Stateful<Div>) -> Stateful<Div> {
     }
 }
 
+struct Tooltip(SharedString);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(560.))
+            .px_2()
+            .py_1()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::FIELD))
+            .text_color(rgb(theme::TEXT))
+            .text_size(px(12.))
+            .child(self.0.clone())
+    }
+}
+
+/// For `.tooltip()`.
+pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
+}
+
 pub fn tab(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<Div> {
     focusable(
         div()
@@ -135,6 +161,11 @@ pub fn ellipsize(text: &str, max: usize) -> String {
     let start: String = text.chars().take(head).collect();
     let end: String = text.chars().skip(count - tail).collect();
     format!("{start}…{end}")
+}
+
+/// One line ending in "…"; gpui 0.2's `truncate()` drops the ellipsis inside flex rows.
+pub fn single_line<E: Styled>(el: E) -> E {
+    el.overflow_hidden().line_clamp(1).text_ellipsis()
 }
 
 pub fn human_size(bytes: u64) -> String {
