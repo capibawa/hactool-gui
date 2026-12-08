@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::config;
 use crate::input::TextInput;
+use crate::output::{self, Destination};
 use crate::runner::{
     Flags, Job, LineKind, LogLine, Request, TYPES, build_args, display_command, guess_type,
 };
@@ -126,6 +127,7 @@ pub struct HactoolGui {
     ticket: TicketNote,
     /// Last auto-filled output dir.
     auto_out: Option<String>,
+    occupied: Option<PathBuf>,
     intype: usize,
     flags: Flags,
     show_options: bool,
@@ -155,6 +157,7 @@ impl HactoolGui {
             titlekey,
             ticket: TicketNote::None,
             auto_out: None,
+            occupied: None,
             intype: 0,
             flags: Flags::default(),
             show_options: false,
@@ -172,6 +175,9 @@ impl HactoolGui {
     }
 
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.occupied = None;
+        let absolute = std::path::absolute(path);
+        let path = absolute.as_deref().unwrap_or(path);
         self.file = Some(SelectedFile::new(path));
         self.intype = guess_type(path);
 
@@ -191,6 +197,7 @@ impl HactoolGui {
     }
 
     fn clear_file(&mut self, cx: &mut Context<Self>) {
+        self.occupied = None;
         self.file = None;
         self.forget_ticket(cx);
         cx.notify();
@@ -301,6 +308,10 @@ impl HactoolGui {
     }
 
     fn run(&mut self, extract: bool, cx: &mut Context<Self>) {
+        self.start(extract, Destination::Check, cx);
+    }
+
+    fn start(&mut self, extract: bool, destination: Destination, cx: &mut Context<Self>) {
         let allowed = if extract {
             self.can_extract(cx)
         } else {
@@ -316,23 +327,40 @@ impl HactoolGui {
         };
         let keys = self.keys.read(cx).text();
         let titlekey = self.titlekey.read(cx).text();
-        let out = extract.then(|| PathBuf::from(self.out.read(cx).text()));
+        let mut out = None;
+        if extract {
+            let requested = PathBuf::from(self.out.read(cx).text());
+            if !matches!(destination, Destination::Check)
+                && self.occupied.as_ref() != Some(&requested)
+            {
+                return;
+            }
+            match output::prepare(&requested, destination) {
+                Ok(Some(path)) => out = Some(path),
+                Ok(None) => {
+                    self.occupied = Some(requested);
+                    cx.notify();
+                    return;
+                }
+                Err(e) => {
+                    self.push(
+                        LineKind::Err,
+                        format!("Can't prepare {}: {e}", requested.display()),
+                    );
+                    self.status = Status::failed();
+                    self.show_summary = false;
+                    self.summary.clear();
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.occupied = None;
         config::save_keys(&keys);
         self.log.clear();
         self.summary.clear();
         self.show_summary = false;
         cx.notify();
-
-        if let Some(out) = &out
-            && let Err(e) = std::fs::create_dir_all(out)
-        {
-            self.push(
-                LineKind::Err,
-                format!("Can't create {}: {e}", out.display()),
-            );
-            self.status = Status::failed();
-            return;
-        }
 
         let args = build_args(&Request {
             file: &file,
@@ -408,13 +436,10 @@ impl HactoolGui {
             );
             self.show_summary = !self.summary.is_empty() && matches!(outcome, Outcome::Ok);
         }
-        let out = active
-            .out
-            .filter(|_| matches!(outcome, Outcome::Ok | Outcome::Errors(_)));
         self.status = Status::Finished {
             elapsed: active.start.elapsed(),
             outcome,
-            out,
+            out: active.out,
         };
         false
     }
@@ -854,6 +879,12 @@ impl HactoolGui {
                 Outcome::Stopped => (theme::WARN, "Stopped".to_string()),
             },
         };
+        let partial = matches!(&self.status, Status::Finished { out: Some(_), outcome, .. } if !matches!(outcome, Outcome::Ok));
+        let text = if partial {
+            format!("{text} · Partial output")
+        } else {
+            text
+        };
         let out = match &self.status {
             Status::Finished { out, .. } => out.clone(),
             _ => None,
@@ -969,6 +1000,44 @@ impl Render for HactoolGui {
                         |this, cx| this.browse_into(this.out.clone(), true, cx),
                         cx,
                     ))
+                    .when(
+                        self.occupied.as_deref() == Some(Path::new(&self.out.read(cx).text())),
+                        |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child("Output folder contains files.")
+                                    .child(
+                                        button(
+                                            "fresh",
+                                            "Use fresh sibling",
+                                            ButtonStyle::Secondary,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.start(true, Destination::Sibling, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        button(
+                                            "reuse",
+                                            "Extract here anyway",
+                                            ButtonStyle::Ghost,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.start(true, Destination::Reuse, cx)
+                                            }),
+                                        ),
+                                    ),
+                            )
+                        },
+                    )
                     .child(self.render_field_row(
                         "Keys",
                         &self.keys,

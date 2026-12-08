@@ -4,6 +4,7 @@ mod app;
 mod config;
 mod info;
 mod input;
+mod output;
 mod runner;
 mod theme;
 mod ticket;

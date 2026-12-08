@@ -26,7 +26,7 @@ The builds aren't signed, so your OS may warn you the first time:
 
 After **Info**, the summary shows the metadata, sections, and file sizes hactool reported. Click **Raw output** to see the complete log. Formats without summary fields open directly in the log.
 
-Extract writes to `<name>_out` next to the input file. You can change the output folder before extracting.
+Extract writes to `<name>_out` next to the input file. You can change the output folder before extracting. If it already contains files, choose **Use fresh sibling** for a numbered folder or **Extract here anyway** to reuse it. After a stopped or failed extraction, **Open folder** lets you inspect partial output.
 
 The file type is detected from the extension. You can override it, along with a few hactool flags, under **Options**.
 
