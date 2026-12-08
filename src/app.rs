@@ -304,9 +304,15 @@ impl HactoolGui {
     }
 
     fn can_run(&self, extract: bool, inputs: &KeyInputs, cx: &App) -> bool {
-        self.file.is_some()
-            && !self.running()
-            && inputs.allows(TYPES[self.intype], extract)
+        let Some(file) = &self.file else {
+            return false;
+        };
+        let ty = match self.intype {
+            0 => guess_type(&file.path),
+            t => t,
+        };
+        !self.running()
+            && inputs.allows(TYPES[ty], extract)
             && (!extract || !self.out.read(cx).text().is_empty())
     }
 
