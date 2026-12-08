@@ -1,4 +1,4 @@
-use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, px, rgb};
 
 use crate::theme;
 
@@ -11,7 +11,7 @@ pub enum ButtonStyle {
 
 pub fn button(
     id: impl Into<ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     style: ButtonStyle,
     enabled: bool,
 ) -> Stateful<Div> {
@@ -22,7 +22,7 @@ pub fn button(
         .items_center()
         .justify_center()
         .rounded(px(5.))
-        .child(label);
+        .child(label.into());
     let (base, hover) = match style {
         ButtonStyle::Primary => (
             base.h(px(30.))
@@ -51,16 +51,45 @@ pub fn button(
     };
     base.map(|d| {
         if enabled {
-            d.cursor_pointer().hover(move |s| s.bg(rgb(hover)))
+            focusable(d.cursor_pointer().hover(move |s| s.bg(rgb(hover))))
         } else {
             d.opacity(0.4)
         }
     })
 }
 
+/// Makes `el` a tab stop; Enter and Space click it.
+pub fn focusable(el: Stateful<Div>) -> Stateful<Div> {
+    el.tab_index(0)
+        .focus(|s| s.border_1().border_color(rgb(theme::FOCUS)))
+}
+
+pub fn tab(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<Div> {
+    focusable(
+        div()
+            .id(id)
+            .h(px(24.))
+            .px(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(4.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .map(|d| {
+                if on {
+                    d.bg(rgb(theme::ACCENT_TINT)).text_color(rgb(theme::ACCENT))
+                } else {
+                    d.text_color(rgb(theme::SUBTLE))
+                        .hover(|s| s.text_color(rgb(theme::TEXT)).bg(rgb(theme::HOVER)))
+                }
+            })
+            .child(label),
+    )
+}
+
 pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<Div> {
-    div()
-        .id(id)
+    focusable(div().id(id))
         .px_2()
         .py(px(2.))
         .rounded(px(4.))
@@ -82,6 +111,19 @@ pub fn label(text: &'static str) -> Div {
         .child(text)
 }
 
+/// Shortens `text` to `max` characters, keeping both ends.
+pub fn ellipsize(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max || max < 3 {
+        return text.into();
+    }
+    let head = (max - 1) / 2;
+    let tail = max - 1 - head;
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(count - tail).collect();
+    format!("{start}…{end}")
+}
+
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut size = bytes as f64;
@@ -94,5 +136,22 @@ pub fn human_size(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{size:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ellipsizes_the_middle() {
+        assert_eq!(ellipsize("game_out_2", 20), "game_out_2");
+        assert_eq!(ellipsize("abcdefghij", 7), "abc…hij");
+    }
+
+    #[test]
+    fn formats_sizes() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1536), "1.5 KB");
     }
 }

@@ -55,7 +55,7 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                |_, cx| cx.new(app::HactoolGui::new),
+                |window, cx| cx.new(|cx| app::HactoolGui::new(window, cx)),
             )
             .unwrap();
         window

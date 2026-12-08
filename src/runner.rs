@@ -189,6 +189,10 @@ impl Drop for Job {
     }
 }
 
+pub fn first_error(lines: &[LogLine]) -> Option<usize> {
+    lines.iter().position(|l| l.kind == LineKind::Err)
+}
+
 fn diagnostic(line: &str) -> &str {
     if line.starts_with("[WARN]: Invalid title.keys content:") {
         "[WARN]: Invalid entry in title.keys"

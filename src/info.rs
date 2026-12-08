@@ -3,10 +3,47 @@ pub struct InfoRow {
     pub value: String,
 }
 
-fn entry(line: &str) -> Option<InfoRow> {
+pub struct FileEntry {
+    pub path: String,
+    pub size: u64,
+    pub verification: Option<&'static str>,
+}
+
+#[derive(Default)]
+pub struct Summary {
+    pub rows: Vec<InfoRow>,
+    pub files: Vec<FileEntry>,
+}
+
+impl Summary {
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.files.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum SizeOrder {
+    #[default]
+    Listed,
+    Largest,
+    Smallest,
+}
+
+impl SizeOrder {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Listed => Self::Largest,
+            Self::Largest => Self::Smallest,
+            Self::Smallest => Self::Listed,
+        }
+    }
+}
+
+fn entry(line: &str) -> Option<FileEntry> {
     let line = line.strip_prefix("Files:").unwrap_or(line).trim();
     let (line, verification) = match line.rsplit_once(' ') {
-        Some((entry, result @ ("(GOOD)" | "(FAIL)"))) => (entry, Some(result)),
+        Some((entry, "(GOOD)")) => (entry, Some("GOOD")),
+        Some((entry, "(FAIL)")) => (entry, Some("FAIL")),
         _ => (line, None),
     };
     let (name, offsets) = line.rsplit_once(' ')?;
@@ -14,22 +51,20 @@ fn entry(line: &str) -> Option<InfoRow> {
     let size = u64::from_str_radix(end, 16)
         .ok()?
         .checked_sub(u64::from_str_radix(start, 16).ok()?)?;
-    name.contains(":/").then(|| InfoRow {
-        label: name.trim_end().into(),
-        value: match verification {
-            Some(result) => format!("{size} bytes {result}"),
-            None => format!("{size} bytes"),
-        },
+    name.contains(":/").then(|| FileEntry {
+        path: name.trim_end().into(),
+        size,
+        verification,
     })
 }
 
-pub fn summarize<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<InfoRow> {
-    let mut rows = Vec::new();
+pub fn summarize<'a>(lines: impl Iterator<Item = &'a str>) -> Summary {
+    let mut summary = Summary::default();
     let mut section = None;
     let mut partition = "";
     for line in lines.map(str::trim) {
-        if let Some(row) = entry(line) {
-            rows.push(row);
+        if let Some(file) = entry(line) {
+            summary.files.push(file);
             continue;
         }
         let Some((label, value)) = line.split_once(':') else {
@@ -54,7 +89,7 @@ pub fn summarize<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<InfoRow> {
             "Partition Type" => section.take().unwrap_or(label),
             _ => continue,
         };
-        rows.push(InfoRow {
+        summary.rows.push(InfoRow {
             label: label.into(),
             value: if label == partition {
                 format!("{value} files")
@@ -63,7 +98,26 @@ pub fn summarize<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<InfoRow> {
             },
         });
     }
-    rows
+    summary
+}
+
+/// Case-insensitive name or extension match; `*.nca` and `.nca` both work.
+pub fn matches(path: &str, query: &str) -> bool {
+    let query = query.trim().trim_start_matches('*').to_lowercase();
+    query.is_empty() || path.to_lowercase().contains(&query)
+}
+
+/// Indices of `files` matching `query`, in display order.
+pub fn visible(files: &[FileEntry], query: &str, order: SizeOrder) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..files.len())
+        .filter(|&i| matches(&files[i].path, query))
+        .collect();
+    match order {
+        SizeOrder::Listed => {}
+        SizeOrder::Largest => indices.sort_by_key(|&i| std::cmp::Reverse(files[i].size)),
+        SizeOrder::Smallest => indices.sort_by_key(|&i| files[i].size),
+    }
+    indices
 }
 
 #[cfg(test)]
@@ -72,7 +126,7 @@ mod tests {
 
     #[test]
     fn extracts_sections_and_file_ranges() {
-        let rows = summarize(
+        let summary = summarize(
             [
                 "Title ID: 0123",
                 "    Section 2:",
@@ -82,10 +136,29 @@ mod tests {
             ]
             .into_iter(),
         );
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[1].label, "Section 2");
-        assert_eq!(rows[1].value, "RomFS");
-        assert_eq!(rows[2].label, "secure:/a file.nca");
-        assert_eq!(rows[2].value, "32 bytes (GOOD)");
+        assert_eq!(summary.rows.len(), 2);
+        assert_eq!(summary.rows[1].label, "Section 2");
+        assert_eq!(summary.rows[1].value, "RomFS");
+        assert_eq!(summary.files.len(), 1);
+        assert_eq!(summary.files[0].path, "secure:/a file.nca");
+        assert_eq!(summary.files[0].size, 32);
+        assert_eq!(summary.files[0].verification, Some("GOOD"));
+    }
+
+    #[test]
+    fn filters_by_name_or_extension_and_sorts_by_size() {
+        let files: Vec<FileEntry> = [("pfs0:/a.nca", 5), ("pfs0:/b.tik", 9), ("pfs0:/C.NCA", 7)]
+            .into_iter()
+            .map(|(path, size)| FileEntry {
+                path: path.into(),
+                size,
+                verification: None,
+            })
+            .collect();
+        assert_eq!(visible(&files, "*.nca", SizeOrder::Listed), [0, 2]);
+        assert_eq!(visible(&files, "B.T", SizeOrder::Listed), [1]);
+        assert_eq!(visible(&files, "", SizeOrder::Largest), [1, 2, 0]);
+        assert_eq!(visible(&files, "nca", SizeOrder::Smallest), [0, 2]);
+        assert!(visible(&files, "xyz", SizeOrder::Listed).is_empty());
     }
 }

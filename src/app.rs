@@ -5,24 +5,34 @@ use gpui::{
     App, ClickEvent, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     FontWeight, KeyBinding, ListHorizontalSizingBehavior, PathPromptOptions, ScrollStrategy,
     SharedString, Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
-    uniform_list,
+    transparent_black, uniform_list,
 };
 
 use crate::config;
+use crate::info::{self, SizeOrder, Summary};
 use crate::input::TextInput;
 use crate::output::{self, Destination};
 use crate::runner::{
-    Flags, Job, LineKind, LogLine, Request, TYPES, build_args, display_command, guess_type,
+    Flags, Job, LineKind, LogLine, Request, TYPES, build_args, display_command, first_error,
+    guess_type,
 };
 use crate::theme;
 use crate::ticket::{self, TitleKey};
-use crate::ui::{ButtonStyle, button, chip, human_size, label};
-use crate::validation::KeyInputs;
+use crate::ui::{ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab};
+use crate::validation::{KeyInputs, inspects_without_keys};
 
 actions!(
     hactool_gui,
     [
-        OpenFile, RunInfo, RunExtract, Stop, ClearLog, FocusNext, FocusPrev, PastePath
+        OpenFile,
+        RunInspect,
+        RunExtract,
+        Stop,
+        ClearLog,
+        FocusNext,
+        FocusPrev,
+        PastePath,
+        FocusFilter
     ]
 );
 
@@ -36,7 +46,7 @@ pub fn bind_keys(cx: &mut App) {
     let ctx = Some("HactoolGui");
     cx.bind_keys([
         KeyBinding::new("secondary-o", OpenFile, ctx),
-        KeyBinding::new("secondary-i", RunInfo, ctx),
+        KeyBinding::new("secondary-i", RunInspect, ctx),
         KeyBinding::new("secondary-e", RunExtract, ctx),
         KeyBinding::new("secondary-enter", RunExtract, ctx),
         KeyBinding::new("escape", Stop, ctx),
@@ -44,6 +54,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", FocusNext, ctx),
         KeyBinding::new("shift-tab", FocusPrev, ctx),
         KeyBinding::new("secondary-v", PastePath, ctx),
+        KeyBinding::new("secondary-f", FocusFilter, ctx),
     ]);
 }
 
@@ -97,17 +108,40 @@ enum Status {
         elapsed: Duration,
         outcome: Outcome,
         out: Option<PathBuf>,
+        has_output: bool,
+        first_error: Option<usize>,
     },
 }
 
 impl Status {
-    fn failed() -> Self {
+    fn failed(log: &[LogLine]) -> Self {
         Status::Finished {
             elapsed: Duration::ZERO,
             outcome: Outcome::Failed(None),
             out: None,
+            has_output: false,
+            first_error: first_error(log),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Summary,
+    Log,
+}
+
+/// An output folder that already has files, awaiting the user's choice.
+struct Occupied {
+    path: PathBuf,
+    sibling: Option<PathBuf>,
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
 }
 
 /// What the last ticket lookup found.
@@ -128,28 +162,40 @@ pub struct HactoolGui {
     ticket: TicketNote,
     /// Last auto-filled output dir.
     auto_out: Option<String>,
-    occupied: Option<PathBuf>,
+    occupied: Option<Occupied>,
     intype: usize,
     flags: Flags,
     show_options: bool,
-    summary: Vec<crate::info::InfoRow>,
-    show_summary: bool,
+    summary: Summary,
+    view: View,
+    filter: Entity<TextInput>,
+    size_order: SizeOrder,
+    /// Indices into `summary.files`, filtered and sorted.
+    visible_files: Vec<usize>,
     log: Vec<LogLine>,
     log_scroll: UniformListScrollHandle,
+    /// Log line the user jumped to.
+    highlight: Option<usize>,
+    /// Which copy button last succeeded, for feedback.
+    copied: Option<SharedString>,
     status: Status,
     _subscriptions: Vec<Subscription>,
 }
 
 impl HactoolGui {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let keys = config::load_keys();
         let keys = cx.new(|cx| TextInput::new(cx, "path to prod.keys", keys));
         let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
         let titlekey = cx.new(|cx| TextInput::new(cx, "32 hex digits, for Rights ID titles", ""));
-        let _subscriptions = [&keys, &out, &titlekey]
+        let filter = cx.new(|cx| TextInput::new(cx, "Filter by name or extension, e.g. .nca", ""));
+        let mut subscriptions: Vec<_> = [&keys, &out, &titlekey, &filter]
             .into_iter()
             .map(|e| cx.observe(e, |_, _, cx| cx.notify()))
             .collect();
+        // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
+        subscriptions
+            .push(cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus_handle)));
         Self {
             focus_handle: cx.focus_handle(),
             file: None,
@@ -162,17 +208,33 @@ impl HactoolGui {
             intype: 0,
             flags: Flags::default(),
             show_options: false,
-            summary: Vec::new(),
-            show_summary: false,
+            summary: Summary::default(),
+            view: View::Log,
+            filter,
+            size_order: SizeOrder::Listed,
+            visible_files: Vec::new(),
             log: Vec::new(),
             log_scroll: UniformListScrollHandle::new(),
+            highlight: None,
+            copied: None,
             status: Status::Idle,
-            _subscriptions,
+            _subscriptions: subscriptions,
         }
     }
 
     fn running(&self) -> bool {
         matches!(self.status, Status::Running(_))
+    }
+
+    /// The chosen type, or the detected one when set to auto.
+    fn format(&self) -> Option<&'static str> {
+        let file = self.file.as_ref()?;
+        Some(
+            TYPES[match self.intype {
+                0 => guess_type(&file.path),
+                t => t,
+            }],
+        )
     }
 
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -304,15 +366,11 @@ impl HactoolGui {
     }
 
     fn can_run(&self, extract: bool, inputs: &KeyInputs, cx: &App) -> bool {
-        let Some(file) = &self.file else {
+        let Some(format) = self.format() else {
             return false;
         };
-        let ty = match self.intype {
-            0 => guess_type(&file.path),
-            t => t,
-        };
         !self.running()
-            && inputs.allows(TYPES[ty], extract)
+            && inputs.allows(format, extract)
             && (!extract || !self.out.read(cx).text().is_empty())
     }
 
@@ -334,36 +392,34 @@ impl HactoolGui {
         if extract {
             let requested = PathBuf::from(self.out.read(cx).text());
             if !matches!(destination, Destination::Check)
-                && self.occupied.as_ref() != Some(&requested)
+                && self.occupied.as_ref().map(|o| &o.path) != Some(&requested)
             {
                 return;
             }
             match output::prepare(&requested, destination) {
                 Ok(Some(path)) => out = Some(path),
                 Ok(None) => {
-                    self.occupied = Some(requested);
+                    self.occupied = Some(Occupied {
+                        sibling: output::next_sibling(&requested),
+                        path: requested,
+                    });
                     cx.notify();
                     return;
                 }
                 Err(e) => {
+                    self.reset_results(cx);
                     self.push(
                         LineKind::Err,
                         format!("Can't prepare {}: {e}", requested.display()),
                     );
-                    self.status = Status::failed();
-                    self.show_summary = false;
-                    self.summary.clear();
-                    cx.notify();
+                    self.status = Status::failed(&self.log);
                     return;
                 }
             }
         }
         self.occupied = None;
         config::save_keys(&keys);
-        self.log.clear();
-        self.summary.clear();
-        self.show_summary = false;
-        cx.notify();
+        self.reset_results(cx);
 
         let key_path = (!keys.is_empty() && !inputs.missing_keyset)
             .then(|| std::path::absolute(&keys).unwrap_or_else(|_| PathBuf::from(&keys)));
@@ -388,7 +444,7 @@ impl HactoolGui {
             Ok(job) => job,
             Err(e) => {
                 self.push(LineKind::Err, format!("Failed to start hactool: {e}"));
-                self.status = Status::failed();
+                self.status = Status::failed(&self.log);
                 return;
             }
         };
@@ -420,9 +476,11 @@ impl HactoolGui {
         let finished = active.job.try_finish();
         let lines = active.job.take_lines();
         if !lines.is_empty() {
+            let follow = self.log_at_bottom();
             self.log.extend(lines);
-            self.log_scroll
-                .scroll_to_item(self.log.len() - 1, ScrollStrategy::Bottom);
+            if follow {
+                self.jump_to_latest();
+            }
         }
         // Every tick, for the elapsed timer.
         cx.notify();
@@ -440,20 +498,57 @@ impl HactoolGui {
             Err(_) => Outcome::Failed(None),
         };
         if active.out.is_none() && matches!(outcome, Outcome::Ok | Outcome::Errors(_)) {
-            self.summary = crate::info::summarize(
+            self.summary = info::summarize(
                 self.log
                     .iter()
                     .filter(|line| line.kind == LineKind::Out)
                     .map(|line| line.text.as_ref()),
             );
-            self.show_summary = !self.summary.is_empty() && matches!(outcome, Outcome::Ok);
+            if !self.summary.is_empty() && matches!(outcome, Outcome::Ok) {
+                self.view = View::Summary;
+            }
         }
         self.status = Status::Finished {
             elapsed: active.start.elapsed(),
             outcome,
+            has_output: active.out.as_deref().is_some_and(output::has_files),
             out: active.out,
+            first_error: first_error(&self.log),
         };
         false
+    }
+
+    /// Whether the log is scrolled to its end, as of the last layout.
+    fn log_at_bottom(&self) -> bool {
+        let state = self.log_scroll.0.borrow();
+        let handle = &state.base_handle;
+        handle.offset().y + handle.max_offset().height <= px(1.)
+    }
+
+    fn jump_to_latest(&mut self) {
+        if let Some(last) = self.log.len().checked_sub(1) {
+            self.log_scroll.scroll_to_item(last, ScrollStrategy::Bottom);
+        }
+    }
+
+    fn show_log_line(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.view = View::Log;
+        self.highlight = Some(ix);
+        self.log_scroll
+            .scroll_to_item_strict(ix, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    fn reset_results(&mut self, cx: &mut Context<Self>) {
+        self.log.clear();
+        self.log_scroll = UniformListScrollHandle::new();
+        self.highlight = None;
+        self.summary = Summary::default();
+        self.view = View::Log;
+        self.size_order = SizeOrder::Listed;
+        self.copied = None;
+        self.filter.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
     }
 
     fn stop(&mut self) {
@@ -465,11 +560,8 @@ impl HactoolGui {
 
     fn clear_log(&mut self, cx: &mut Context<Self>) {
         if !self.running() {
-            self.log.clear();
-            self.summary.clear();
-            self.show_summary = false;
+            self.reset_results(cx);
             self.status = Status::Idle;
-            cx.notify();
         }
     }
 
@@ -480,9 +572,56 @@ impl HactoolGui {
         });
     }
 
-    fn copy_log(&self, cx: &mut App) {
-        let text: Vec<&str> = self.log.iter().map(|l| l.text.as_ref()).collect();
-        cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
+    fn copy(&mut self, id: impl Into<SharedString>, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let id = id.into();
+        self.copied = Some(id.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied.as_ref() == Some(&id) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn copy_view(&mut self, cx: &mut Context<Self>) {
+        let text = match self.view {
+            View::Log => {
+                let lines: Vec<&str> = self.log.iter().map(|l| l.text.as_ref()).collect();
+                lines.join("\n")
+            }
+            View::Summary => {
+                let mut lines: Vec<String> = self
+                    .summary
+                    .rows
+                    .iter()
+                    .map(|r| format!("{}: {}", r.label, r.value))
+                    .collect();
+                lines.extend(self.visible_files.iter().map(|&i| {
+                    let file = &self.summary.files[i];
+                    let mut fields = vec![file.path.clone(), human_size(file.size)];
+                    fields.extend(file.verification.map(String::from));
+                    fields.join("\t")
+                }));
+                lines.join("\n")
+            }
+        };
+        self.copy("view", text, cx);
+    }
+
+    fn copied_label(&self, id: &str, label: &'static str) -> &'static str {
+        if self.copied.as_ref().is_some_and(|c| c.as_ref() == id) {
+            "Copied"
+        } else {
+            label
+        }
     }
 
     fn paste_path(&mut self, cx: &mut Context<Self>) {
@@ -525,8 +664,7 @@ impl HactoolGui {
     }
 
     fn render_file_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = div()
-            .id("file-card")
+        let card = focusable(div().id("file-card"))
             .flex()
             .flex_none()
             .items_center()
@@ -650,12 +788,15 @@ impl HactoolGui {
     }
 
     fn render_toolbar(&self, inputs: &KeyInputs, cx: &mut Context<Self>) -> impl IntoElement {
-        let options_toggle = div()
-            .id("options-toggle")
+        let options_toggle = focusable(div().id("options-toggle"))
             .flex()
             .items_center()
             .gap_2()
             .min_w_0()
+            .px_1()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(transparent_black())
             .cursor_pointer()
             .text_color(rgb(theme::SUBTLE))
             .hover(|s| s.text_color(rgb(theme::TEXT)))
@@ -687,8 +828,8 @@ impl HactoolGui {
                 .gap_2()
                 .child(
                     button(
-                        "info",
-                        "Info",
+                        "inspect",
+                        "Inspect",
                         ButtonStyle::Secondary,
                         self.can_run(false, inputs, cx),
                     )
@@ -777,24 +918,80 @@ impl HactoolGui {
             ))
     }
 
-    fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = div()
-            .flex_1()
-            .min_h_0()
-            .rounded(px(8.))
-            .bg(rgb(theme::PANEL))
-            .border_1()
-            .border_color(rgb(theme::BORDER));
+    fn keys_hint(&self, keys: &str, inputs: &KeyInputs) -> Option<(u32, SharedString)> {
+        let format = self.format();
+        let keyless = format.filter(|f| inspects_without_keys(f));
+        if inputs.missing_keyset {
+            let text = match (format, keyless) {
+                (_, Some(f)) => format!(
+                    "Keyset file not found · Extract is blocked, but {} can be inspected without keys",
+                    f.to_uppercase()
+                ),
+                (Some(_), None) => "Keyset file not found · Inspect and Extract are blocked".into(),
+                (None, _) => "Keyset file not found".into(),
+            };
+            return Some((theme::ERR, text.into()));
+        }
+        if keys.is_empty() {
+            return Some(match keyless {
+                Some(f) => (
+                    theme::SUBTLE,
+                    format!("No keyset needed to inspect {}", f.to_uppercase()).into(),
+                ),
+                None => (
+                    theme::WARN,
+                    "No keyset: encrypted content can't be decrypted".into(),
+                ),
+            });
+        }
+        None
+    }
 
+    fn render_occupied(&self, occupied: &Occupied, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = ellipsize(&file_name(&occupied.path), 28);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .pl(px(80.))
+            .child(
+                div()
+                    .text_color(rgb(theme::WARN))
+                    .child(format!("{name} already contains files.")),
+            )
+            .when_some(occupied.sibling.as_deref(), |d, sibling| {
+                d.child(
+                    button(
+                        "fresh",
+                        format!("Extract to {}", ellipsize(&file_name(sibling), 28)),
+                        ButtonStyle::Secondary,
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start(true, Destination::Sibling, cx)
+                    })),
+                )
+            })
+            .child(
+                button("reuse", "Extract here anyway", ButtonStyle::Ghost, true).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start(true, Destination::Reuse, cx)
+                    }),
+                ),
+            )
+    }
+
+    fn render_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.log.is_empty() {
             let shortcuts = [
                 (format!("{MOD_KEY}+O"), "open a file"),
                 (format!("{MOD_KEY}+V"), "paste a file path"),
-                (format!("{MOD_KEY}+I"), "show info"),
+                (format!("{MOD_KEY}+I"), "inspect contents"),
                 (format!("{MOD_KEY}+E"), "extract"),
                 ("Esc".into(), "stop"),
             ];
-            return panel.flex().items_center().justify_center().child(
+            return panel().flex().items_center().justify_center().child(
                 div()
                     .flex()
                     .flex_col()
@@ -818,61 +1015,352 @@ impl HactoolGui {
             );
         }
 
-        if self.show_summary {
-            return panel.p_2().child(
+        let body = match self.view {
+            View::Summary => self.render_summary(cx).into_any_element(),
+            View::Log => self.render_log(cx).into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .child(self.render_results_header(cx))
+            .child(body)
+    }
+
+    fn render_results_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let detail = match self.view {
+            View::Summary if !self.summary.files.is_empty() => format!(
+                "{} of {} files",
+                self.visible_files.len(),
+                self.summary.files.len()
+            ),
+            View::Summary => String::new(),
+            View::Log => format!("{} lines", self.log.len()),
+        };
+        let copy_label = match self.view {
+            View::Summary => "Copy summary",
+            View::Log => "Copy log",
+        };
+        let view_tab = |id, label, view| {
+            tab(id, label, self.view == view).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.view = view;
+                    cx.notify();
+                },
+            ))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .when(!self.summary.is_empty(), |d| {
+                d.child(view_tab("view-summary", "Summary", View::Summary))
+            })
+            .child(view_tab("view-log", "Raw output", View::Log))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(rgb(theme::MUTED))
+                    .child(detail),
+            )
+            .child(
+                button(
+                    "copy-view",
+                    self.copied_label("view", copy_label),
+                    ButtonStyle::Ghost,
+                    true,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy_view(cx))),
+            )
+            .child(
+                button("clear", "Clear", ButtonStyle::Ghost, !self.running())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_log(cx))),
+            )
+    }
+
+    fn render_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let metadata_row = |row: &info::InfoRow| {
+            div()
+                .w_full()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(theme::SUBTLE))
+                        .child(row.label.clone()),
+                )
+                .child(div().flex_none().child(row.value.clone()))
+        };
+
+        if self.summary.files.is_empty() {
+            return panel().p_2().child(
                 uniform_list(
                     "info-summary",
-                    self.summary.len(),
-                    cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                        this.summary[range]
-                            .iter()
-                            .map(|row| {
-                                div()
-                                    .h(px(24.))
-                                    .flex()
-                                    .gap_3()
-                                    .child(div().flex_1().truncate().child(row.label.clone()))
-                                    .child(row.value.clone())
-                            })
-                            .collect()
+                    self.summary.rows.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                        this.summary.rows[range].iter().map(metadata_row).collect()
                     }),
                 )
                 .size_full(),
             );
         }
 
-        panel
-            .p_2()
-            .font_family(theme::MONO_FONT)
-            .text_size(px(12.))
-            .child(
-                uniform_list(
-                    "log",
-                    self.log.len(),
-                    cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                        this.log[range]
-                            .iter()
-                            .map(|line| {
-                                let color = match line.kind {
-                                    LineKind::Cmd => theme::ACCENT,
-                                    LineKind::Out => theme::TEXT,
-                                    LineKind::Warn => theme::WARN,
-                                    LineKind::Err => theme::ERR,
-                                };
-                                div()
-                                    .h(px(18.))
-                                    .px_1()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(color))
-                                    .child(line.text.clone())
-                            })
-                            .collect()
-                    }),
+        let query = self.filter.read(cx).text();
+        let has_verification = self.summary.files.iter().any(|f| f.verification.is_some());
+        let sort_label = match self.size_order {
+            SizeOrder::Listed => "Size",
+            SizeOrder::Largest => "Size ↓",
+            SizeOrder::Smallest => "Size ↑",
+        };
+
+        let metadata = div()
+            .id("info-rows")
+            .flex_none()
+            .max_h(px(112.))
+            .overflow_y_scroll()
+            .px_1()
+            .children(self.summary.rows.iter().map(metadata_row));
+
+        let sort = focusable(
+            div()
+                .id("sort-size")
+                .w(px(84.))
+                .flex()
+                .flex_none()
+                .justify_end()
+                .px_1()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(transparent_black())
+                .text_size(px(12.))
+                .text_color(rgb(theme::MUTED))
+                .cursor_pointer()
+                .when(self.size_order != SizeOrder::Listed, |d| {
+                    d.text_color(rgb(theme::ACCENT))
+                })
+                .hover(|s| s.text_color(rgb(theme::TEXT))),
+        )
+        .child(sort_label)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.size_order = this.size_order.next();
+            cx.notify();
+        }));
+
+        let filter = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(self.filter.clone())
+            .when(!query.is_empty(), |d| {
+                d.child(
+                    button("clear-filter", "Clear filter", ButtonStyle::Ghost, true)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_filter(cx))),
                 )
-                .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-                .track_scroll(self.log_scroll.clone())
-                .size_full(),
+            });
+
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .h(px(24.))
+            .px_1()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .text_size(px(12.))
+            .text_color(rgb(theme::MUTED))
+            .child(div().flex_1().min_w_0().child("Path"))
+            .child(sort)
+            .when(has_verification, |d| {
+                d.child(div().w(px(44.)).child("Hash"))
+            })
+            .child(div().w(px(64.)));
+
+        let table = if self.visible_files.is_empty() {
+            div()
+                .flex()
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(rgb(theme::SUBTLE))
+                .child(format!("No files match “{query}”"))
+                .child(
+                    button(
+                        "clear-filter-empty",
+                        "Clear filter",
+                        ButtonStyle::Secondary,
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_filter(cx))),
+                )
+                .into_any_element()
+        } else {
+            uniform_list(
+                "files",
+                self.visible_files.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    this.visible_files[range]
+                        .iter()
+                        .map(|&i| {
+                            let file = &this.summary.files[i];
+                            let copy_id: SharedString = format!("path-{i}").into();
+                            let path = file.path.clone();
+                            div()
+                                .w_full()
+                                .h(px(26.))
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_1()
+                                .rounded(px(4.))
+                                .hover(|s| s.bg(rgb(theme::FIELD)))
+                                .child(path_cell(&file.path))
+                                .child(
+                                    div()
+                                        .w(px(84.))
+                                        .flex()
+                                        .justify_end()
+                                        .px_1()
+                                        .text_color(rgb(theme::SUBTLE))
+                                        .child(human_size(file.size)),
+                                )
+                                .when(has_verification, |d| {
+                                    d.child(
+                                        div()
+                                            .w(px(44.))
+                                            .text_size(px(12.))
+                                            .text_color(rgb(match file.verification {
+                                                Some("GOOD") => theme::OK,
+                                                Some(_) => theme::ERR,
+                                                None => theme::MUTED,
+                                            }))
+                                            .child(file.verification.unwrap_or("—")),
+                                    )
+                                })
+                                .child(
+                                    div().w(px(64.)).flex().justify_end().child(
+                                        button(
+                                            ("copy-path", i),
+                                            this.copied_label(&copy_id, "Copy path"),
+                                            ButtonStyle::Ghost,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                                this.copy(copy_id.clone(), path.clone(), cx)
+                                            }),
+                                        ),
+                                    ),
+                                )
+                        })
+                        .collect()
+                }),
             )
+            .flex_1()
+            .into_any_element()
+        };
+
+        panel()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .when(!self.summary.rows.is_empty(), |d| d.child(metadata))
+            .child(filter)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(header)
+                    .child(table),
+            )
+    }
+
+    fn clear_filter(&mut self, cx: &mut Context<Self>) {
+        self.filter.update(cx, |i, cx| i.set_text("", cx));
+    }
+
+    fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        panel()
+            .relative()
+            .p_2()
+            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+            .child(
+                div()
+                    .size_full()
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(12.))
+                    .child(
+                        uniform_list(
+                            "log",
+                            self.log.len(),
+                            cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                                let start = range.start;
+                                this.log[range]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(offset, line)| {
+                                        let color = match line.kind {
+                                            LineKind::Cmd => theme::ACCENT,
+                                            LineKind::Out => theme::TEXT,
+                                            LineKind::Warn => theme::WARN,
+                                            LineKind::Err => theme::ERR,
+                                        };
+                                        div()
+                                            .h(px(18.))
+                                            .px_1()
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(color))
+                                            .when(this.highlight == Some(start + offset), |d| {
+                                                d.bg(rgb(theme::HOVER))
+                                            })
+                                            .child(line.text.clone())
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .with_horizontal_sizing_behavior(
+                            ListHorizontalSizingBehavior::Unconstrained,
+                        )
+                        .track_scroll(self.log_scroll.clone())
+                        .size_full(),
+                    ),
+            )
+            .when(!self.log_at_bottom(), |d| {
+                d.child(
+                    div().absolute().bottom(px(10.)).right(px(16.)).child(
+                        button(
+                            "jump-latest",
+                            "Jump to latest ↓",
+                            ButtonStyle::Secondary,
+                            true,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.jump_to_latest();
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                )
+            })
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -902,15 +1390,28 @@ impl HactoolGui {
                 Outcome::Stopped => (theme::WARN, "Stopped".to_string()),
             },
         };
-        let partial = matches!(&self.status, Status::Finished { out: Some(_), outcome, .. } if !matches!(outcome, Outcome::Ok));
-        let text = if partial {
-            format!("{text} · Partial output")
-        } else {
-            text
-        };
-        let out = match &self.status {
-            Status::Finished { out, .. } => out.clone(),
-            _ => None,
+
+        let (error, open) = match &self.status {
+            Status::Finished {
+                outcome,
+                out,
+                has_output,
+                first_error,
+                ..
+            } => {
+                let ok = matches!(outcome, Outcome::Ok);
+                let error = first_error.filter(|_| !ok);
+                let open = out.clone().filter(|_| ok || *has_output).map(|out| {
+                    let label = if ok {
+                        "Open folder"
+                    } else {
+                        "Open partial output"
+                    };
+                    (out, label)
+                });
+                (error, open)
+            }
+            _ => (None, None),
         };
 
         div()
@@ -918,51 +1419,73 @@ impl HactoolGui {
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(32.))
+            .min_h(px(32.))
             .px_4()
             .border_t_1()
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::PANEL))
             .text_size(px(12.))
-            .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-            .child(div().flex_1().text_color(rgb(theme::SUBTLE)).child(text))
-            .when(!self.summary.is_empty(), |d| {
-                let label = if self.show_summary {
-                    "Raw output"
-                } else {
-                    "Summary"
-                };
+            .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(div().flex_none().text_color(rgb(theme::SUBTLE)).child(text))
+                    .when_some(error, |d, ix| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(theme::ERR))
+                                .child(self.log[ix].text.clone()),
+                        )
+                    }),
+            )
+            .when_some(error, |d, ix| {
                 d.child(
-                    button("toggle-summary", label, ButtonStyle::Ghost, true).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.show_summary = !this.show_summary;
-                            cx.notify();
-                        }),
+                    button("show-error", "Show in log", ButtonStyle::Ghost, true).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.show_log_line(ix, cx)),
                     ),
                 )
             })
-            .when(!self.log.is_empty(), |d| {
+            .when_some(open, |d, (out, label)| {
                 d.child(
                     div()
+                        .min_w_0()
+                        .max_w(px(220.))
+                        .truncate()
                         .text_color(rgb(theme::MUTED))
-                        .child(format!("{} lines", self.log.len())),
+                        .child(file_name(&out)),
                 )
                 .child(
-                    button("copy", "Copy", ButtonStyle::Ghost, true)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy_log(cx))),
-                )
-                .child(
-                    button("clear", "Clear", ButtonStyle::Ghost, !self.running())
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_log(cx))),
-                )
-            })
-            .when_some(out, |d, out| {
-                d.child(
-                    button("open-out", "Open folder", ButtonStyle::Ghost, true)
+                    button("open-out", label, ButtonStyle::Ghost, true)
                         .on_click(move |_, _, cx| cx.open_with_system(&out)),
                 )
             })
     }
+}
+
+fn path_cell(path: &str) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .font_family(theme::MONO_FONT)
+        .text_size(px(12.))
+        .child(path.to_string())
+}
+
+fn panel() -> gpui::Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .rounded(px(8.))
+        .bg(rgb(theme::PANEL))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
 }
 
 impl Focusable for HactoolGui {
@@ -972,29 +1495,40 @@ impl Focusable for HactoolGui {
 }
 
 impl Render for HactoolGui {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // "Jump to latest" depends on the scroll position; refresh once a pending scroll lands.
+        if self.log_scroll.0.borrow().deferred_scroll_to_item.is_some() {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         let keys = self.keys.read(cx).text();
         let inputs = KeyInputs::check(&keys, &self.titlekey.read(cx).text());
-        let keys_hint = if keys.is_empty() {
-            Some((
-                theme::WARN,
-                "No keyset: encrypted content can't be decrypted".into(),
-            ))
-        } else if inputs.missing_keyset {
-            Some((theme::ERR, "Keyset file not found".into()))
-        } else {
-            None
-        };
+        let keys_hint = self.keys_hint(&keys, &inputs);
+        self.visible_files = info::visible(
+            &self.summary.files,
+            &self.filter.read(cx).text(),
+            self.size_order,
+        );
+        let out_text = self.out.read(cx).text();
+        let occupied = self
+            .occupied
+            .as_ref()
+            .filter(|o| o.path == Path::new(&out_text))
+            .map(|o| self.render_occupied(o, cx).into_any_element());
 
         div()
             .key_context("HactoolGui")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.browse_file(cx)))
-            .on_action(cx.listener(|this, _: &RunInfo, _, cx| this.run(false, cx)))
+            .on_action(cx.listener(|this, _: &RunInspect, _, cx| this.run(false, cx)))
             .on_action(cx.listener(|this, _: &RunExtract, _, cx| this.run(true, cx)))
             .on_action(cx.listener(|this, _: &Stop, _, _| this.stop()))
             .on_action(cx.listener(|this, _: &ClearLog, _, cx| this.clear_log(cx)))
             .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
+            .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {
+                if this.view == View::Summary && !this.summary.files.is_empty() {
+                    window.focus(&this.filter.focus_handle(cx));
+                }
+            }))
             .on_action(|_: &FocusNext, window, _| window.focus_next())
             .on_action(|_: &FocusPrev, window, _| window.focus_prev())
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -1024,44 +1558,7 @@ impl Render for HactoolGui {
                         |this, cx| this.browse_into(this.out.clone(), true, cx),
                         cx,
                     ))
-                    .when(
-                        self.occupied.as_deref() == Some(Path::new(&self.out.read(cx).text())),
-                        |d| {
-                            d.child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child("Output folder contains files.")
-                                    .child(
-                                        button(
-                                            "fresh",
-                                            "Use fresh sibling",
-                                            ButtonStyle::Secondary,
-                                            true,
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                this.start(true, Destination::Sibling, cx)
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        button(
-                                            "reuse",
-                                            "Extract here anyway",
-                                            ButtonStyle::Ghost,
-                                            true,
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                this.start(true, Destination::Reuse, cx)
-                                            }),
-                                        ),
-                                    ),
-                            )
-                        },
-                    )
+                    .children(occupied)
                     .child(self.render_field_row(
                         "Keys",
                         &self.keys,
@@ -1073,7 +1570,7 @@ impl Render for HactoolGui {
                     .when(self.show_options, |d| {
                         d.child(self.render_options(&inputs, cx))
                     })
-                    .child(self.render_log(cx)),
+                    .child(self.render_results(cx)),
             )
             .child(self.render_status(cx))
     }
