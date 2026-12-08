@@ -9,6 +9,7 @@ mod runner;
 mod theme;
 mod ticket;
 mod ui;
+mod validation;
 
 use std::ffi::{CString, c_char, c_int};
 
