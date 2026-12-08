@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, px, rgb};
 
 use crate::theme;
@@ -58,10 +60,21 @@ pub fn button(
     })
 }
 
+static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
+
+/// Focus rings show only during keyboard navigation. Returns whether the mode changed.
+pub fn set_keyboard_focus(on: bool) -> bool {
+    KEYBOARD_FOCUS.swap(on, Ordering::Relaxed) != on
+}
+
 /// Makes `el` a tab stop; Enter and Space click it.
 pub fn focusable(el: Stateful<Div>) -> Stateful<Div> {
-    el.tab_index(0)
-        .focus(|s| s.border_1().border_color(rgb(theme::FOCUS)))
+    let el = el.tab_index(0);
+    if KEYBOARD_FOCUS.load(Ordering::Relaxed) {
+        el.focus(|s| s.border_1().border_color(rgb(theme::FOCUS)))
+    } else {
+        el
+    }
 }
 
 pub fn tab(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<Div> {

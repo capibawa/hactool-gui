@@ -18,7 +18,7 @@ use crate::runner::{
 };
 use crate::theme;
 use crate::ticket::{self, TitleKey};
-use crate::ui::{ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab};
+use crate::ui::{self, ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab};
 use crate::validation::{KeyInputs, inspects_without_keys};
 
 actions!(
@@ -1529,8 +1529,21 @@ impl Render for HactoolGui {
                     window.focus(&this.filter.focus_handle(cx));
                 }
             }))
-            .on_action(|_: &FocusNext, window, _| window.focus_next())
-            .on_action(|_: &FocusPrev, window, _| window.focus_prev())
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| {
+                ui::set_keyboard_focus(true);
+                window.focus_next();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| {
+                ui::set_keyboard_focus(true);
+                window.focus_prev();
+                cx.notify();
+            }))
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
+                if ui::set_keyboard_focus(false) {
+                    cx.notify();
+                }
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().iter().find(|p| p.is_file()) {
                     this.set_file(path, cx);
