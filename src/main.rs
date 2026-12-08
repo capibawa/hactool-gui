@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod info;
 mod input;
 mod runner;
 mod theme;

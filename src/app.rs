@@ -129,6 +129,8 @@ pub struct HactoolGui {
     intype: usize,
     flags: Flags,
     show_options: bool,
+    summary: Vec<crate::info::InfoRow>,
+    show_summary: bool,
     log: Vec<LogLine>,
     log_scroll: UniformListScrollHandle,
     status: Status,
@@ -156,6 +158,8 @@ impl HactoolGui {
             intype: 0,
             flags: Flags::default(),
             show_options: false,
+            summary: Vec::new(),
+            show_summary: false,
             log: Vec::new(),
             log_scroll: UniformListScrollHandle::new(),
             status: Status::Idle,
@@ -315,6 +319,8 @@ impl HactoolGui {
         let out = extract.then(|| PathBuf::from(self.out.read(cx).text()));
         config::save_keys(&keys);
         self.log.clear();
+        self.summary.clear();
+        self.show_summary = false;
         cx.notify();
 
         if let Some(out) = &out
@@ -393,6 +399,15 @@ impl HactoolGui {
             Ok(s) => Outcome::Failed(s.code()),
             Err(_) => Outcome::Failed(None),
         };
+        if active.out.is_none() && matches!(outcome, Outcome::Ok | Outcome::Errors(_)) {
+            self.summary = crate::info::summarize(
+                self.log
+                    .iter()
+                    .filter(|line| line.kind == LineKind::Out)
+                    .map(|line| line.text.as_ref()),
+            );
+            self.show_summary = !self.summary.is_empty() && matches!(outcome, Outcome::Ok);
+        }
         let out = active
             .out
             .filter(|_| matches!(outcome, Outcome::Ok | Outcome::Errors(_)));
@@ -414,6 +429,8 @@ impl HactoolGui {
     fn clear_log(&mut self, cx: &mut Context<Self>) {
         if !self.running() {
             self.log.clear();
+            self.summary.clear();
+            self.show_summary = false;
             self.status = Status::Idle;
             cx.notify();
         }
@@ -753,6 +770,29 @@ impl HactoolGui {
             );
         }
 
+        if self.show_summary {
+            return panel.p_2().child(
+                uniform_list(
+                    "info-summary",
+                    self.summary.len(),
+                    cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                        this.summary[range]
+                            .iter()
+                            .map(|row| {
+                                div()
+                                    .h(px(24.))
+                                    .flex()
+                                    .gap_3()
+                                    .child(div().flex_1().truncate().child(row.label.clone()))
+                                    .child(row.value.clone())
+                            })
+                            .collect()
+                    }),
+                )
+                .size_full(),
+            );
+        }
+
         panel
             .p_2()
             .font_family(theme::MONO_FONT)
@@ -832,6 +872,21 @@ impl HactoolGui {
             .text_size(px(12.))
             .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
             .child(div().flex_1().text_color(rgb(theme::SUBTLE)).child(text))
+            .when(!self.summary.is_empty(), |d| {
+                let label = if self.show_summary {
+                    "Raw output"
+                } else {
+                    "Summary"
+                };
+                d.child(
+                    button("toggle-summary", label, ButtonStyle::Ghost, true).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.show_summary = !this.show_summary;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .when(!self.log.is_empty(), |d| {
                 d.child(
                     div()
