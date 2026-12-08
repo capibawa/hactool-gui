@@ -38,6 +38,9 @@ actions!(
     ]
 );
 
+/// Window height below which the layout tightens.
+const COMPACT_HEIGHT: f32 = 560.;
+
 const MOD_KEY: &str = if cfg!(target_os = "macos") {
     "Cmd"
 } else {
@@ -180,6 +183,7 @@ pub struct HactoolGui {
     highlight: Option<usize>,
     /// Which copy button last succeeded, for feedback.
     copied: Option<SharedString>,
+    compact: bool,
     status: Status,
     _subscriptions: Vec<Subscription>,
 }
@@ -219,6 +223,7 @@ impl HactoolGui {
             log_scroll: UniformListScrollHandle::new(),
             highlight: None,
             copied: None,
+            compact: false,
             status: Status::Idle,
             _subscriptions: subscriptions,
         }
@@ -671,7 +676,7 @@ impl HactoolGui {
             .flex_none()
             .items_center()
             .gap_3()
-            .h(px(72.))
+            .h(px(if self.compact { 44. } else { 72. }))
             .px_4()
             .rounded(px(8.))
             .border_1()
@@ -693,19 +698,21 @@ impl HactoolGui {
                     .items_center()
                     .gap_1()
                     .child("Drop a file here, or click to browse")
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(theme::MUTED))
-                            .child("NSP · XCI · NCA · RomFS · KIP · NSO · save · package1/2"),
-                    ),
+                    .when(!self.compact, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(theme::MUTED))
+                                .child("NSP · XCI · NCA · RomFS · KIP · NSO · save · package1/2"),
+                        )
+                    }),
             );
         };
 
         card.tooltip(tooltip(file.path.display().to_string()))
             .child(
                 div()
-                    .size(px(42.))
+                    .size(px(if self.compact { 28. } else { 42. }))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -713,7 +720,7 @@ impl HactoolGui {
                     .rounded(px(6.))
                     .bg(rgb(theme::FIELD))
                     .text_color(rgb(theme::ACCENT))
-                    .text_size(px(11.))
+                    .text_size(px(if self.compact { 9. } else { 11. }))
                     .font_weight(FontWeight::BOLD)
                     .child(file.ext.clone()),
             )
@@ -730,13 +737,15 @@ impl HactoolGui {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(file.name.clone()),
                     )
-                    .child(
-                        div()
-                            .map(ui::single_line)
-                            .text_size(px(12.))
-                            .text_color(rgb(theme::MUTED))
-                            .child(file.dir.clone()),
-                    ),
+                    .when(!self.compact, |d| {
+                        d.child(
+                            div()
+                                .map(ui::single_line)
+                                .text_size(px(12.))
+                                .text_color(rgb(theme::MUTED))
+                                .child(file.dir.clone()),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -951,25 +960,30 @@ impl HactoolGui {
     }
 
     fn render_occupied(&self, occupied: &Occupied, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = ellipsize(&file_name(&occupied.path), 28);
+        let max = if self.compact { 16 } else { 28 };
+        let name = ellipsize(&file_name(&occupied.path), max);
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_2()
-            .pl(px(80.))
+            .when(!self.compact, |d| d.pl(px(80.)))
             .child(
                 div()
                     .id("occupied")
                     .text_color(rgb(theme::WARN))
                     .tooltip(tooltip(occupied.path.display().to_string()))
-                    .child(format!("{name} already contains files.")),
+                    .child(if self.compact {
+                        format!("{name} isn't empty.")
+                    } else {
+                        format!("{name} already contains files.")
+                    }),
             )
             .when_some(occupied.sibling.as_deref(), |d, sibling| {
                 d.child(
                     button(
                         "fresh",
-                        format!("Extract to {}", ellipsize(&file_name(sibling), 28)),
+                        format!("Extract to {}", ellipsize(&file_name(sibling), max)),
                         ButtonStyle::Secondary,
                         true,
                     )
@@ -1130,13 +1144,32 @@ impl HactoolGui {
             SizeOrder::Smallest => "Size ↑",
         };
 
-        let metadata = div()
-            .id("info-rows")
-            .flex_none()
-            .max_h(px(112.))
-            .overflow_y_scroll()
-            .px_1()
-            .children(self.summary.rows.iter().map(metadata_row));
+        let metadata = if self.compact {
+            // Full list in the tooltip.
+            let pairs: Vec<String> = self
+                .summary
+                .rows
+                .iter()
+                .map(|r| format!("{} {}", r.label, r.value))
+                .collect();
+            div()
+                .id("info-rows")
+                .flex_none()
+                .px_1()
+                .map(ui::single_line)
+                .text_size(px(12.))
+                .text_color(rgb(theme::SUBTLE))
+                .tooltip(tooltip(pairs.join("\n")))
+                .child(pairs.join(" · "))
+        } else {
+            div()
+                .id("info-rows")
+                .flex_none()
+                .max_h(px(112.))
+                .overflow_y_scroll()
+                .px_1()
+                .children(self.summary.rows.iter().map(metadata_row))
+        };
 
         let sort = focusable(
             div()
@@ -1176,23 +1209,29 @@ impl HactoolGui {
                 )
             });
 
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_3()
-            .h(px(24.))
-            .px_1()
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .text_size(px(12.))
-            .text_color(rgb(theme::MUTED))
-            .child(div().flex_1().min_w_0().child("Path"))
-            .child(sort)
-            .when(has_verification, |d| {
-                d.child(div().w(px(44.)).child("Hash"))
-            })
-            .child(div().w(px(64.)));
+        // Compact: no column header; sorting sits beside the filter.
+        let (filter, header) = if self.compact {
+            (filter.child(sort), None)
+        } else {
+            let header = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .h(px(24.))
+                .px_1()
+                .border_b_1()
+                .border_color(rgb(theme::BORDER))
+                .text_size(px(12.))
+                .text_color(rgb(theme::MUTED))
+                .child(div().flex_1().min_w_0().child("Path"))
+                .child(sort)
+                .when(has_verification, |d| {
+                    d.child(div().w(px(44.)).child("Hash"))
+                })
+                .child(div().w(px(64.)));
+            (filter, Some(header))
+        };
 
         let table = if self.visible_files.is_empty() {
             div()
@@ -1293,7 +1332,7 @@ impl HactoolGui {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(header)
+                    .children(header)
                     .child(table),
             )
     }
@@ -1524,6 +1563,7 @@ impl Focusable for HactoolGui {
 
 impl Render for HactoolGui {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.compact = window.viewport_size().height < px(COMPACT_HEIGHT);
         // "Jump to latest" depends on the scroll position; refresh once a pending scroll lands.
         if self.log_scroll.0.borrow().deferred_scroll_to_item.is_some() {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -1589,8 +1629,8 @@ impl Render for HactoolGui {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap_3()
-                    .p_4()
+                    .gap(px(if self.compact { 8. } else { 12. }))
+                    .p(px(if self.compact { 12. } else { 16. }))
                     .child(self.render_file_card(cx))
                     .child(self.render_field_row(
                         "Output",
