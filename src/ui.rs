@@ -1,10 +1,16 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyView, App, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    AnyView, App, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+    rgb, transparent_black,
 };
 
 use crate::theme;
+
+pub const CONTROL_H: f32 = 28.;
+const SMALL_H: f32 = 24.;
+const BUTTON_MIN_W: f32 = 84.;
+pub const RADIUS: f32 = 5.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ButtonStyle {
@@ -25,29 +31,32 @@ pub fn button(
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(transparent_black())
+        .whitespace_nowrap()
         .child(label.into());
     let (base, hover) = match style {
         ButtonStyle::Primary => (
-            base.h(px(30.))
+            base.h(px(CONTROL_H))
+                .min_w(px(BUTTON_MIN_W))
                 .px(px(14.))
                 .bg(rgb(theme::ACCENT))
                 .text_color(rgb(theme::BG)),
             theme::ACCENT_HOVER,
         ),
         ButtonStyle::Secondary => (
-            base.h(px(30.))
+            base.h(px(CONTROL_H))
+                .min_w(px(BUTTON_MIN_W))
                 .px(px(14.))
                 .bg(rgb(theme::FIELD))
                 .text_color(rgb(theme::TEXT))
-                .border_1()
                 .border_color(rgb(theme::BORDER)),
             theme::HOVER,
         ),
         ButtonStyle::Ghost => (
-            base.h(px(22.))
+            base.h(px(SMALL_H))
                 .px(px(8.))
-                .bg(rgb(theme::PANEL))
                 .text_color(rgb(theme::SUBTLE))
                 .text_size(px(12.)),
             theme::HOVER,
@@ -87,7 +96,7 @@ impl Render for Tooltip {
             .max_w(px(560.))
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .rounded(px(RADIUS))
             .border_1()
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::FIELD))
@@ -107,17 +116,21 @@ pub fn tab(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<
     focusable(
         div()
             .id(id)
-            .h(px(24.))
+            .h(px(SMALL_H))
             .px(px(10.))
             .flex()
             .flex_none()
             .items_center()
-            .rounded(px(4.))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(transparent_black())
             .text_size(px(12.))
             .cursor_pointer()
             .map(|d| {
                 if on {
-                    d.bg(rgb(theme::ACCENT_TINT)).text_color(rgb(theme::ACCENT))
+                    d.border_color(rgb(theme::ACCENT))
+                        .bg(rgb(theme::ACCENT_TINT))
+                        .text_color(rgb(theme::ACCENT))
                 } else {
                     d.text_color(rgb(theme::SUBTLE))
                         .hover(|s| s.text_color(rgb(theme::TEXT)).bg(rgb(theme::HOVER)))
@@ -131,7 +144,7 @@ pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful
     focusable(div().id(id))
         .px_2()
         .py(px(2.))
-        .rounded(px(4.))
+        .rounded(px(RADIUS))
         .border_1()
         .text_size(px(12.))
         .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))

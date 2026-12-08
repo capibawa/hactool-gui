@@ -603,11 +603,11 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .h(px(28.))
+            .h(px(crate::ui::CONTROL_H))
             .px_2()
             .items_center()
             .overflow_hidden()
-            .rounded(px(4.))
+            .rounded(px(crate::ui::RADIUS))
             .bg(rgb(theme::FIELD))
             .border_1()
             .border_color(rgb(if focused {

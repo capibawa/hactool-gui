@@ -805,8 +805,10 @@ impl HactoolGui {
             .items_center()
             .gap_2()
             .min_w_0()
+            // Keeps the text on the label column despite the focus-ring padding.
+            .ml(px(-5.))
             .px_1()
-            .rounded(px(4.))
+            .rounded(px(ui::RADIUS))
             .border_1()
             .border_color(transparent_black())
             .cursor_pointer()
@@ -1075,10 +1077,15 @@ impl HactoolGui {
             .flex_none()
             .items_center()
             .gap_1()
-            .when(!self.summary.is_empty(), |d| {
-                d.child(view_tab("view-summary", "Summary", View::Summary))
+            .map(|d| {
+                if self.summary.is_empty() {
+                    // A lone view is a heading, not a switch.
+                    d.child(div().px(px(11.)).text_size(px(12.)).child("Raw output"))
+                } else {
+                    d.child(view_tab("view-summary", "Summary", View::Summary))
+                        .child(view_tab("view-log", "Raw output", View::Log))
+                }
             })
-            .child(view_tab("view-log", "Raw output", View::Log))
             .child(
                 div()
                     .flex_1()
@@ -1179,7 +1186,7 @@ impl HactoolGui {
                 .flex_none()
                 .justify_end()
                 .px_1()
-                .rounded(px(4.))
+                .rounded(px(ui::RADIUS))
                 .border_1()
                 .border_color(transparent_black())
                 .text_size(px(12.))
@@ -1271,7 +1278,7 @@ impl HactoolGui {
                                 .items_center()
                                 .gap_3()
                                 .px_1()
-                                .rounded(px(4.))
+                                .rounded(px(ui::RADIUS))
                                 .hover(|s| s.bg(rgb(theme::FIELD)))
                                 .child(path_cell(&file.path))
                                 .child(
