@@ -16,8 +16,13 @@ impl KeyInputs {
 
     pub fn allows(&self, format: &str, extract: bool) -> bool {
         (!self.missing_keyset && !self.invalid_title_key)
-            || (!extract && matches!(format, "pfs0" | "hfs0" | "romfs" | "npdm" | "kip1" | "ini1"))
+            || (!extract && inspects_without_keys(format))
     }
+}
+
+/// Formats hactool can inspect without a keyset or title key.
+pub fn inspects_without_keys(format: &str) -> bool {
+    matches!(format, "pfs0" | "hfs0" | "romfs" | "npdm" | "kip1" | "ini1")
 }
 
 #[cfg(test)]
