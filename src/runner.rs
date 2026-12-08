@@ -224,7 +224,7 @@ fn pump(
             }
             let kind = if text.contains("[WARN]") {
                 LineKind::Warn
-            } else if stderr {
+            } else if stderr || text.starts_with("Error:") {
                 LineKind::Err
             } else {
                 LineKind::Out
