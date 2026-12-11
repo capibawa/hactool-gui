@@ -60,4 +60,4 @@ You'll need a C compiler: MSVC on Windows, Xcode command line tools on macOS, gc
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-hactool is by SciresM and is licensed under ISC. It's included as a submodule in `vendor/hactool`, along with Mbed TLS (Apache-2.0). `vendor/xattr` is a patched copy of the [xattr](https://crates.io/crates/xattr) crate (MIT or Apache-2.0). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+hactool is by SciresM and is licensed under ISC. It's included as a submodule in `vendor/hactool`, along with Mbed TLS (Apache-2.0). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

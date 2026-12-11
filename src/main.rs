@@ -1,5 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// `KeyBinding::new` no longer resolves `secondary-`; pick the platform modifier here.
+macro_rules! secondary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 mod app;
 mod config;
 mod info;
@@ -13,9 +24,10 @@ mod validation;
 
 use std::ffi::{CString, c_char, c_int};
 
+use gpui_platform::application;
+
 use gpui::{
-    App, Application, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, prelude::*,
-    px, size,
+    App, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 
 unsafe extern "C" {
@@ -40,28 +52,28 @@ fn main() {
         run_hactool(args.skip(1));
     }
 
-    Application::new().run(|cx: &mut App| {
+    application().run(|cx: &mut App| {
         input::bind_keys(cx);
         app::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(880.), px(660.)), cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(560.), px(420.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("hactool".into()),
-                        ..Default::default()
-                    }),
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(560.), px(420.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("hactool".into()),
                     ..Default::default()
-                },
-                |window, cx| cx.new(|cx| app::HactoolGui::new(window, cx)),
-            )
-            .unwrap();
-        window
-            .update(cx, |view, window, cx| window.focus(&view.focus_handle(cx)))
-            .unwrap();
-        cx.on_window_closed(|cx| {
+                }),
+                ..Default::default()
+            },
+            |window, cx| {
+                let view = cx.new(|cx| app::HactoolGui::new(window, cx));
+                window.focus(&view.focus_handle(cx), cx);
+                view
+            },
+        )
+        .detach_and_log_err(cx);
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

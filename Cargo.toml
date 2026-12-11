@@ -10,16 +10,13 @@ keywords = ["hactool", "switch", "gui", "gpui"]
 categories = ["gui"]
 
 [dependencies]
-gpui = "0.2.2"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 unicode-segmentation = "1.13.3"
 
 # Avoids needing Xcode's Metal toolchain to build.
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
 
 [build-dependencies]
 cc = "1.13.0"
-
-# xattr 0.2.3 (via gpui) uses libc::ENOATTR, which libc 0.2.190+ removed on Linux.
-[patch.crates-io]
-xattr = { path = "vendor/xattr" }

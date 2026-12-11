@@ -50,16 +50,16 @@ const MOD_KEY: &str = if cfg!(target_os = "macos") {
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("HactoolGui");
     cx.bind_keys([
-        KeyBinding::new("secondary-o", OpenFile, ctx),
-        KeyBinding::new("secondary-i", RunInspect, ctx),
-        KeyBinding::new("secondary-e", RunExtract, ctx),
-        KeyBinding::new("secondary-enter", RunExtract, ctx),
+        KeyBinding::new(secondary!("o"), OpenFile, ctx),
+        KeyBinding::new(secondary!("i"), RunInspect, ctx),
+        KeyBinding::new(secondary!("e"), RunExtract, ctx),
+        KeyBinding::new(secondary!("enter"), RunExtract, ctx),
         KeyBinding::new("escape", Stop, ctx),
-        KeyBinding::new("secondary-l", ClearLog, ctx),
+        KeyBinding::new(secondary!("l"), ClearLog, ctx),
         KeyBinding::new("tab", FocusNext, ctx),
         KeyBinding::new("shift-tab", FocusPrev, ctx),
-        KeyBinding::new("secondary-v", PastePath, ctx),
-        KeyBinding::new("secondary-f", FocusFilter, ctx),
+        KeyBinding::new(secondary!("v"), PastePath, ctx),
+        KeyBinding::new(secondary!("f"), FocusFilter, ctx),
     ]);
 }
 
@@ -200,8 +200,9 @@ impl HactoolGui {
             .map(|e| cx.observe(e, |_, _, cx| cx.notify()))
             .collect();
         // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
-        subscriptions
-            .push(cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus_handle)));
+        subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
+            window.focus(&this.focus_handle, cx)
+        }));
         Self {
             focus_handle: cx.focus_handle(),
             file: None,
@@ -529,7 +530,7 @@ impl HactoolGui {
     fn log_at_bottom(&self) -> bool {
         let state = self.log_scroll.0.borrow();
         let handle = &state.base_handle;
-        handle.offset().y + handle.max_offset().height <= px(1.)
+        handle.offset().y + handle.max_offset().y <= px(1.)
     }
 
     fn jump_to_latest(&mut self) {
@@ -1352,7 +1353,7 @@ impl HactoolGui {
         panel()
             .relative()
             .p_2()
-            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(
                 div()
                     .size_full()
@@ -1390,7 +1391,7 @@ impl HactoolGui {
                         .with_horizontal_sizing_behavior(
                             ListHorizontalSizingBehavior::Unconstrained,
                         )
-                        .track_scroll(self.log_scroll.clone())
+                        .track_scroll(&self.log_scroll)
                         .size_full(),
                     ),
             )
@@ -1601,17 +1602,17 @@ impl Render for HactoolGui {
             .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
             .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {
                 if this.view == View::Summary && !this.summary.files.is_empty() {
-                    window.focus(&this.filter.focus_handle(cx));
+                    window.focus(&this.filter.focus_handle(cx), cx);
                 }
             }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| {
                 ui::set_keyboard_focus(true);
-                window.focus_next();
+                window.focus_next(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| {
                 ui::set_keyboard_focus(true);
-                window.focus_prev();
+                window.focus_prev(cx);
                 cx.notify();
             }))
             .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
