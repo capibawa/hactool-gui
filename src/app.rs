@@ -1359,6 +1359,8 @@ impl HactoolGui {
     }
 
     fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // The list sizes its scroll width from one line. Bytes approximate the monospace width.
+        let widest = (0..self.log.len()).max_by_key(|&i| self.log[i].text.len());
         panel()
             .relative()
             .p_2()
@@ -1400,6 +1402,7 @@ impl HactoolGui {
                         .with_horizontal_sizing_behavior(
                             ListHorizontalSizingBehavior::Unconstrained,
                         )
+                        .with_width_from_item(widest)
                         .track_scroll(&self.log_scroll)
                         .size_full(),
                     ),
