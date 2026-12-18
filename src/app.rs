@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, ClickEvent, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    FontWeight, KeyBinding, ListHorizontalSizingBehavior, PathPromptOptions, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
+    FontWeight, KeyBinding, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, PathPromptOptions, Pixels, ScrollHandle, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
     transparent_black, uniform_list,
 };
 
@@ -152,6 +153,13 @@ fn file_name(path: &Path) -> String {
     )
 }
 
+/// A scrollbar thumb being dragged.
+struct ThumbDrag {
+    handle: ScrollHandle,
+    /// Where the pointer grabbed the thumb, from its top.
+    grab: Pixels,
+}
+
 /// What the last ticket lookup found.
 enum TicketNote {
     None,
@@ -186,6 +194,10 @@ pub struct HactoolGui {
     /// Indices into `log` that pass the log filter; `None` when nothing is filtered out.
     visible_log: Option<Vec<usize>>,
     log_scroll: UniformListScrollHandle,
+    files_scroll: UniformListScrollHandle,
+    rows_scroll: UniformListScrollHandle,
+    meta_scroll: ScrollHandle,
+    scroll_drag: Option<ThumbDrag>,
     /// Log line the user jumped to.
     highlight: Option<usize>,
     /// Which copy button last succeeded, for feedback.
@@ -240,6 +252,10 @@ impl HactoolGui {
             problems_only: false,
             visible_log: None,
             log_scroll: UniformListScrollHandle::new(),
+            files_scroll: UniformListScrollHandle::new(),
+            rows_scroll: UniformListScrollHandle::new(),
+            meta_scroll: ScrollHandle::new(),
+            scroll_drag: None,
             highlight: None,
             copied: None,
             compact: false,
@@ -634,6 +650,9 @@ impl HactoolGui {
     fn reset_results(&mut self, cx: &mut Context<Self>) {
         self.log.clear();
         self.log_scroll = UniformListScrollHandle::new();
+        self.files_scroll = UniformListScrollHandle::new();
+        self.rows_scroll = UniformListScrollHandle::new();
+        self.meta_scroll = ScrollHandle::new();
         self.highlight = None;
         self.summary = Summary::default();
         self.view = View::Log;
@@ -1233,16 +1252,30 @@ impl HactoolGui {
         };
 
         if self.summary.files.is_empty() {
-            return panel().p_2().child(
-                uniform_list(
-                    "info-summary",
-                    self.summary.rows.len(),
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-                        this.summary.rows[range].iter().map(metadata_row).collect()
-                    }),
-                )
-                .size_full(),
-            );
+            return panel()
+                .p_2()
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(
+                            uniform_list(
+                                "info-summary",
+                                self.summary.rows.len(),
+                                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                                    this.summary.rows[range].iter().map(metadata_row).collect()
+                                }),
+                            )
+                            .track_scroll(&self.rows_scroll)
+                            .size_full(),
+                        )
+                        .children(self.scrollbar(
+                            "rows-thumb",
+                            self.rows_scroll.0.borrow().base_handle.clone(),
+                            cx,
+                        )),
+                );
         }
 
         let query = self.filter.read(cx).text();
@@ -1270,14 +1303,22 @@ impl HactoolGui {
                 .text_color(rgb(theme::SUBTLE))
                 .tooltip(tooltip(pairs.join("\n")))
                 .child(pairs.join(" · "))
+                .into_any_element()
         } else {
             div()
-                .id("info-rows")
+                .relative()
                 .flex_none()
-                .max_h(px(112.))
-                .overflow_y_scroll()
-                .px_1()
-                .children(self.summary.rows.iter().map(metadata_row))
+                .child(
+                    div()
+                        .id("info-rows")
+                        .max_h(px(112.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.meta_scroll)
+                        .px_1()
+                        .children(self.summary.rows.iter().map(metadata_row)),
+                )
+                .children(self.scrollbar("meta-thumb", self.meta_scroll.clone(), cx))
+                .into_any_element()
         };
 
         let sort = focusable(
@@ -1363,7 +1404,7 @@ impl HactoolGui {
                 )
                 .into_any_element()
         } else {
-            uniform_list(
+            let list = uniform_list(
                 "files",
                 self.visible_files.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -1423,9 +1464,18 @@ impl HactoolGui {
                         })
                         .collect()
                 }),
-            )
-            .flex_1()
-            .into_any_element()
+            );
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list.track_scroll(&self.files_scroll).size_full())
+                .children(self.scrollbar(
+                    "files-thumb",
+                    self.files_scroll.0.borrow().base_handle.clone(),
+                    cx,
+                ))
+                .into_any_element()
         };
 
         panel()
@@ -1433,6 +1483,7 @@ impl HactoolGui {
             .flex_col()
             .gap_2()
             .p_2()
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .when(!self.summary.rows.is_empty(), |d| d.child(metadata))
             .child(filter)
             .child(
@@ -1444,6 +1495,39 @@ impl HactoolGui {
                     .children(header)
                     .child(table),
             )
+    }
+
+    /// A draggable thumb over the right edge of a scrolled area, if it overflows.
+    fn scrollbar(
+        &self,
+        id: &'static str,
+        handle: ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (top, height) = ui::scroll_thumb(&handle)?;
+        Some(
+            div()
+                .id(id)
+                .absolute()
+                .top(top)
+                .right(px(1.))
+                .w(px(6.))
+                .h(height)
+                .rounded_full()
+                .bg(rgb(theme::BORDER))
+                .hover(|s| s.bg(rgb(theme::MUTED)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let grab = e.position.y - handle.bounds().top() - top;
+                        this.scroll_drag = Some(ThumbDrag {
+                            handle: handle.clone(),
+                            grab,
+                        });
+                    }),
+                ),
+        )
     }
 
     fn clear_filter(&mut self, cx: &mut Context<Self>) {
@@ -1539,11 +1623,17 @@ impl HactoolGui {
             .child(filter)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .font_family(theme::MONO_FONT)
                     .text_size(px(12.))
-                    .child(lines),
+                    .child(lines)
+                    .children(self.scrollbar(
+                        "log-thumb",
+                        self.log_scroll.0.borrow().base_handle.clone(),
+                        cx,
+                    )),
             )
             .when(rows > 0 && !self.log_at_bottom(), |d| {
                 d.child(
@@ -1761,6 +1851,24 @@ impl Render for HactoolGui {
                 window.focus_prev(cx);
                 cx.notify();
             }))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                let Some(drag) = &this.scroll_drag else {
+                    return;
+                };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.scroll_drag = None;
+                    return;
+                }
+                ui::drag_thumb(
+                    &drag.handle,
+                    e.position.y - drag.handle.bounds().top() - drag.grab,
+                );
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.scroll_drag = None),
+            )
             .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
                 if ui::set_keyboard_focus(false) {
                     cx.notify();

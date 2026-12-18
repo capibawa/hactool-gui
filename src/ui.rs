@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyView, App, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
-    rgb, transparent_black,
+    AnyView, App, Context, Div, ElementId, Pixels, ScrollHandle, SharedString, Stateful, Window,
+    div, point, prelude::*, px, rgb, transparent_black,
 };
 
 use crate::theme;
@@ -161,6 +161,40 @@ pub fn label(text: &'static str) -> Div {
         .flex_none()
         .text_color(rgb(theme::SUBTLE))
         .child(text)
+}
+
+const MIN_THUMB_H: f32 = 24.;
+
+/// The scrollbar thumb's top and height within the viewport, if the content overflows.
+pub fn scroll_thumb(handle: &ScrollHandle) -> Option<(Pixels, Pixels)> {
+    let viewport = handle.bounds().size.height;
+    let max = handle.max_offset().y;
+    if max <= px(0.) || viewport <= px(MIN_THUMB_H) {
+        return None;
+    }
+    let mut height = viewport * (viewport / (viewport + max));
+    if height < px(MIN_THUMB_H) {
+        height = px(MIN_THUMB_H);
+    }
+    let top = (viewport - height) * (-handle.offset().y / max);
+    Some((top, height))
+}
+
+/// Scrolls so the thumb's top sits at `top`, relative to the viewport.
+pub fn drag_thumb(handle: &ScrollHandle, top: Pixels) {
+    let Some((_, height)) = scroll_thumb(handle) else {
+        return;
+    };
+    let range = handle.bounds().size.height - height;
+    let top = if top < px(0.) {
+        px(0.)
+    } else if top > range {
+        range
+    } else {
+        top
+    };
+    let y = -handle.max_offset().y * (top / range);
+    handle.set_offset(point(handle.offset().x, y));
 }
 
 /// Shortens `text` to `max` characters, keeping both ends.
