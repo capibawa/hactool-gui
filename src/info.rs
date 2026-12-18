@@ -111,6 +111,10 @@ pub fn summarize<'a>(lines: impl Iterator<Item = &'a str>) -> Summary {
             },
         });
     }
+    // The list's own count says it; the row stays for archives hactool won't list.
+    if !summary.files.is_empty() {
+        summary.rows.retain(|r| r.label != "Number of files");
+    }
     summary
 }
 
@@ -153,6 +157,16 @@ mod tests {
         assert_eq!(summary.files[0].size, 32);
         assert_eq!(summary.files[0].verification, Some("GOOD"));
         assert!(!summary.files_unlisted());
+
+        let listed = summarize(
+            [
+                "Number of files: 1",
+                "Files:   pfs0:/a.nca  000000000000-000000000010",
+            ]
+            .into_iter(),
+        );
+        assert!(listed.rows.is_empty());
+        assert_eq!(listed.files.len(), 1);
 
         let large = summarize(["Title ID: 0100000000001000", "Number of files: 242"].into_iter());
         assert!(large.files_unlisted());
