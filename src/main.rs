@@ -12,6 +12,7 @@ macro_rules! secondary {
 }
 
 mod app;
+mod archive;
 mod config;
 mod crypto;
 mod filetype;

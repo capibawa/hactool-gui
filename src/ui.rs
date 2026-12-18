@@ -255,13 +255,26 @@ pub fn ellipsize(text: &str, max: usize) -> String {
     format!("{start}…{end}")
 }
 
-/// `n` of `noun`, as "1 file" or "3 files".
-pub fn count(n: usize, noun: &str) -> String {
+/// `n` of `noun`, as "1 file" or "30,000 files".
+pub fn count(n: u64, noun: &str) -> String {
     if n == 1 {
         format!("1 {noun}")
     } else {
-        format!("{n} {noun}s")
+        format!("{} {noun}s", thousands(n))
     }
+}
+
+/// `n` with comma thousands separators, as "30,000".
+pub fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// "4.2s" under a minute, then "12m 05s", then "1h 02m".
@@ -308,6 +321,9 @@ mod tests {
         assert_eq!(count(1, "line"), "1 line");
         assert_eq!(count(0, "file"), "0 files");
         assert_eq!(count(12, "file"), "12 files");
+        assert_eq!(count(30_000, "file"), "30,000 files");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_234_567), "1,234,567");
     }
 
     #[test]

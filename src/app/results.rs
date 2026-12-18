@@ -62,7 +62,7 @@ impl HactoolGui {
     }
 
     pub(super) fn render_results_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let files = ui::count(self.summary.files.len(), "file");
+        let files = ui::count(self.summary.files.len() as u64, "file");
         let detail = match self.view {
             // "N of M" only while a filter hides some.
             View::Summary if !self.summary.files.is_empty() => {
@@ -79,11 +79,11 @@ impl HactoolGui {
             View::Log if self.visible_log.is_some() => {
                 format!(
                     "{} of {}",
-                    self.log_rows(),
-                    ui::count(self.log.len(), "line")
+                    ui::thousands(self.log_rows() as u64),
+                    ui::count(self.log.len() as u64, "line")
                 )
             }
-            View::Log => ui::count(self.log.len(), "line"),
+            View::Log => ui::count(self.log.len() as u64, "line"),
         };
         let copy_label = match self.view {
             _ if self.selected_line().is_some() => "Copy line",
@@ -632,10 +632,24 @@ impl HactoolGui {
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, text) = match &self.status {
             Status::Idle => (theme::colors().muted, "Ready".to_string()),
-            Status::Running(active) => (
-                theme::colors().accent,
-                format!("Running… {}", ui::duration(active.start.elapsed())),
-            ),
+            Status::Running(active) => {
+                let time = ui::duration(active.start.elapsed());
+                let saved = ui::thousands(active.saved);
+                let text = match (&active.out, active.total) {
+                    (None, _) => format!("Inspecting… {time}"),
+                    (Some(_), Some(total)) => {
+                        format!(
+                            "Extracting… {saved} of {} · {time}",
+                            ui::count(total, "file")
+                        )
+                    }
+                    (Some(_), None) if active.saved > 0 => {
+                        format!("Extracting… {saved} saved · {time}")
+                    }
+                    (Some(_), None) => format!("Extracting… {time}"),
+                };
+                (theme::colors().accent, text)
+            }
             Status::Finished {
                 elapsed, outcome, ..
             } => match outcome {
@@ -657,6 +671,15 @@ impl HactoolGui {
                 Outcome::Failed(None) => (theme::colors().err, "Failed".to_string()),
                 Outcome::Stopped => (theme::colors().warn, "Stopped".to_string()),
             },
+        };
+
+        let progress = match &self.status {
+            Status::Running(ActiveJob {
+                saved,
+                total: Some(total),
+                ..
+            }) if *total > 0 => Some((*saved as f32 / *total as f32).min(1.)),
+            _ => None,
         };
 
         let (error, open) = match &self.status {
@@ -683,6 +706,7 @@ impl HactoolGui {
         };
 
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -693,12 +717,25 @@ impl HactoolGui {
             .border_color(rgb(theme::colors().border))
             .bg(rgb(theme::colors().panel))
             .text_size(px(ui::SMALL_TEXT))
+            // Along the top edge, the full width, so it neither crowds the text nor moves.
+            .when_some(progress, |d, done| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-1.))
+                        .left_0()
+                        .h(px(2.))
+                        .w(relative(done))
+                        .bg(rgb(theme::colors().accent)),
+                )
+            })
             .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
+                    .items_center()
                     .gap_2()
                     .child(
                         div()

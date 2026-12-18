@@ -8,10 +8,11 @@ use gpui::{
     Along, App, Axis, ClickEvent, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle,
     Focusable, FontWeight, KeyBinding, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent,
     MouseMoveEvent, PathPromptOptions, Pixels, ScrollHandle, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
+    Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, relative, rgb,
     transparent_black, uniform_list,
 };
 
+use crate::archive;
 use crate::config;
 use crate::filetype::FileType;
 use crate::info::{self, SizeOrder, Summary};
@@ -133,6 +134,10 @@ struct ActiveJob {
     /// Whether this run created `out`.
     created_out: bool,
     stopping: bool,
+    /// Files saved so far, by hactool's "Saving" lines.
+    saved: u64,
+    /// Files the extraction will save, when the archive's header says.
+    total: Option<u64>,
 }
 
 enum Status {
@@ -699,12 +704,18 @@ impl HactoolGui {
                 return;
             }
         };
+        let total = out
+            .is_some()
+            .then(|| intype.and_then(|ty| archive::file_count(&file, ty)))
+            .flatten();
         self.status = Status::Running(ActiveJob {
             job,
             start: Instant::now(),
             out,
             created_out,
             stopping: false,
+            saved: 0,
+            total,
         });
 
         cx.spawn(async move |this, cx| {
@@ -727,6 +738,10 @@ impl HactoolGui {
         };
         let finished = active.job.try_finish();
         let lines = active.job.take_lines();
+        active.saved += lines
+            .iter()
+            .filter(|l| l.kind == LineKind::Out && l.text.starts_with("Saving "))
+            .count() as u64;
         if !lines.is_empty() {
             let follow = self.log_at_bottom();
             for line in lines {
@@ -999,7 +1014,7 @@ impl HactoolGui {
                 format!(
                     "Opened {} and skipped {}",
                     file_name(path),
-                    ui::count(paths.len() - 1, "other item")
+                    ui::count(paths.len() as u64 - 1, "other item")
                 ),
                 cx,
             );
