@@ -7,8 +7,8 @@ pub const BORDER: u32 = 0x30343f;
 pub const THUMB: u32 = 0x646b7d;
 pub const TEXT: u32 = 0xd4d7e0;
 pub const SUBTLE: u32 = 0x9ca3b4;
-// At least 4.5:1 on BG and PANEL.
-pub const MUTED: u32 = 0x7f8697;
+// At least 4.5:1 on BG, PANEL and FIELD, where placeholders sit.
+pub const MUTED: u32 = 0x878e9f;
 pub const ACCENT: u32 = 0x7aa2f7;
 pub const ACCENT_HOVER: u32 = 0x9bb8fa;
 pub const ACCENT_TINT: u32 = 0x232b40;
