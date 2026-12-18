@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     Along, AnyView, App, Axis, Context, Div, ElementId, Pixels, ScrollHandle, SharedString,
-    Stateful, Window, div, prelude::*, px, rgb, transparent_black,
+    Stateful, Window, div, point, prelude::*, px, rgb, transparent_black,
 };
 
 use crate::theme;
@@ -209,6 +209,19 @@ pub fn drag_thumb(handle: &ScrollHandle, axis: Axis, start: Pixels) {
     let start = clamp(start, px(0.), range);
     let offset = -handle.max_offset().along(axis) * (start / range);
     handle.set_offset(handle.offset().apply_along(axis, |_| offset));
+}
+
+/// Scrolls down by `pages` viewports, or up when negative.
+pub fn scroll_pages(handle: &ScrollHandle, pages: f32) {
+    let offset = handle.offset();
+    let y = offset.y - handle.bounds().size.height * pages;
+    handle.set_offset(point(offset.x, clamp(y, -handle.max_offset().y, px(0.))));
+}
+
+/// Scrolls to the top, or to the bottom when `end`.
+pub fn scroll_to_edge(handle: &ScrollHandle, end: bool) {
+    let y = if end { -handle.max_offset().y } else { px(0.) };
+    handle.set_offset(point(handle.offset().x, y));
 }
 
 /// Shortens `text` to `max` characters, keeping both ends.

@@ -38,7 +38,12 @@ actions!(
         FocusNext,
         FocusPrev,
         PastePath,
-        FocusFilter
+        FocusFilter,
+        CopyLine,
+        PageUp,
+        PageDown,
+        ScrollTop,
+        ScrollBottom
     ]
 );
 
@@ -74,6 +79,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrev, ctx),
         KeyBinding::new(secondary!("v"), PastePath, ctx),
         KeyBinding::new(secondary!("f"), FocusFilter, ctx),
+        // Text fields bind these too, and theirs win while one is focused.
+        KeyBinding::new(secondary!("c"), CopyLine, ctx),
+        KeyBinding::new("pageup", PageUp, ctx),
+        KeyBinding::new("pagedown", PageDown, ctx),
+        KeyBinding::new("home", ScrollTop, ctx),
+        KeyBinding::new("end", ScrollBottom, ctx),
     ]);
 }
 
@@ -221,7 +232,7 @@ pub struct HactoolGui {
     meta_scroll: ScrollHandle,
     options_scroll: ScrollHandle,
     scroll_drag: Option<ThumbDrag>,
-    /// Log line the user jumped to.
+    /// Log line the user selected or jumped to.
     highlight: Option<usize>,
     /// Which copy button last succeeded, for feedback.
     copied: Option<SharedString>,
@@ -331,6 +342,12 @@ impl HactoolGui {
                 })
                 .collect()
         });
+        // A hidden selection would be copied unseen.
+        if let (Some(ix), Some(visible)) = (self.highlight, &self.visible_log)
+            && visible.binary_search(&ix).is_err()
+        {
+            self.highlight = None;
+        }
         cx.notify();
     }
 
@@ -837,7 +854,23 @@ impl HactoolGui {
         .detach();
     }
 
+    /// The selected log line, while the log is shown.
+    fn selected_line(&self) -> Option<&LogLine> {
+        self.highlight
+            .filter(|_| self.view == View::Log)
+            .map(|ix| &self.log[ix])
+    }
+
+    fn copy_line(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.selected_line().map(LogLine::copy_text) {
+            self.copy("view", text, cx);
+        }
+    }
+
     fn copy_view(&mut self, cx: &mut Context<Self>) {
+        if self.selected_line().is_some() {
+            return self.copy_line(cx);
+        }
         let text = match self.view {
             View::Log => {
                 let lines: Vec<String> = (0..self.log_rows())
@@ -931,6 +964,19 @@ impl HactoolGui {
         }
     }
 
+    /// The list the scroll keys move.
+    fn results_scroll(&self) -> Option<ScrollHandle> {
+        if self.log.is_empty() {
+            return None;
+        }
+        let list = match self.view {
+            View::Log => &self.log_scroll,
+            View::Summary if !self.summary.files.is_empty() => &self.files_scroll,
+            View::Summary => &self.rows_scroll,
+        };
+        Some(list.0.borrow().base_handle.clone())
+    }
+
     fn clear_filter(&mut self, cx: &mut Context<Self>) {
         self.filter.update(cx, |i, cx| i.set_text("", cx));
     }
@@ -972,6 +1018,25 @@ impl Render for HactoolGui {
             .on_action(cx.listener(|this, _: &RunInspect, _, cx| this.run(false, cx)))
             .on_action(cx.listener(|this, _: &RunExtract, _, cx| this.run(true, cx)))
             .on_action(cx.listener(|this, _: &Stop, _, cx| this.stop_from_keyboard(cx)))
+            .on_action(cx.listener(|this, _: &CopyLine, _, cx| this.copy_line(cx)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| {
+                this.results_scroll().inspect(|h| ui::scroll_pages(h, -0.9));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| {
+                this.results_scroll().inspect(|h| ui::scroll_pages(h, 0.9));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ScrollTop, _, cx| {
+                this.results_scroll()
+                    .inspect(|h| ui::scroll_to_edge(h, false));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ScrollBottom, _, cx| {
+                this.results_scroll()
+                    .inspect(|h| ui::scroll_to_edge(h, true));
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &ClearLog, _, cx| this.clear_log(cx)))
             .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
             .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {

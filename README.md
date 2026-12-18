@@ -24,7 +24,7 @@ The builds aren't signed, so your OS may warn you the first time:
 2. Set your keyset. `~/.switch/prod.keys` is used if it exists. Your choice is remembered.
 3. Click **Inspect** or **Extract**.
 
-After **Inspect**, the summary shows the metadata, sections, and file sizes hactool reported. Click **Raw output** to see the complete log. Formats without summary fields open directly in the log.
+After **Inspect**, the summary shows the metadata, sections, and file sizes hactool reported. Click **Raw output** to see the complete log. Formats without summary fields open directly in the log. Click a summary value to copy it, or a log line to select it for **Copy line**.
 
 Extract writes to `<name>_out` next to the input file. You can change the output folder before extracting. If it already contains files, choose **Extract to `<name>_out_2`** for a numbered folder or **Extract here anyway** to reuse it. After a stopped or failed extraction, **Open partial output** lets you inspect what was written.
 
@@ -41,6 +41,8 @@ Some NCAs need a title key. If a ticket (`.tik`) sits next to the NCA, its key i
 | Esc | Stop (press twice during an extraction); in a text field, leave it |
 | Ctrl+F | Filter the file list |
 | Ctrl+L | Clear the log |
+| Ctrl+C | Copy the selected log line |
+| Page Up / Page Down, Home / End | Scroll the results |
 | Tab / Shift+Tab | Next / previous field |
 
 Use Cmd instead of Ctrl on macOS.

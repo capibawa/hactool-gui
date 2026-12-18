@@ -70,6 +70,7 @@ impl HactoolGui {
             View::Log => format!("{} lines", self.log.len()),
         };
         let copy_label = match self.view {
+            _ if self.selected_line().is_some() => "Copy line",
             View::Summary => "Copy summary",
             View::Log => "Copy log",
         };
@@ -125,25 +126,46 @@ impl HactoolGui {
             )
     }
 
-    pub(super) fn render_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let metadata_row = |row: &info::InfoRow| {
-            div()
-                .w_full()
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(theme::SUBTLE))
-                        .child(row.label.clone()),
-                )
-                .child(div().flex_none().child(row.value.clone()))
-        };
+    /// A metadata row; clicking the value copies it.
+    fn metadata_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let row = &self.summary.rows[i];
+        let id: SharedString = format!("row-{i}").into();
+        let value = row.value.clone();
+        div()
+            .w_full()
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(theme::SUBTLE))
+                    .child(row.label.clone()),
+            )
+            .child(
+                div()
+                    .id(id.clone())
+                    .flex_none()
+                    .px_1()
+                    .rounded(px(ui::RADIUS))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(theme::FIELD)))
+                    .tooltip(tooltip("Copy"))
+                    .child(if self.copied.as_ref() == Some(&id) {
+                        "Copied".to_string()
+                    } else {
+                        row.value.clone()
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.copy(id.clone(), value.clone(), cx)
+                    })),
+            )
+    }
 
+    pub(super) fn render_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.summary.files.is_empty() {
             return panel()
                 .p_2()
@@ -156,8 +178,8 @@ impl HactoolGui {
                             uniform_list(
                                 "info-summary",
                                 self.summary.rows.len(),
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-                                    this.summary.rows[range].iter().map(metadata_row).collect()
+                                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                    range.map(|i| this.metadata_row(i, cx)).collect()
                                 }),
                             )
                             .track_scroll(&self.rows_scroll)
@@ -209,7 +231,7 @@ impl HactoolGui {
                         .overflow_y_scroll()
                         .track_scroll(&self.meta_scroll)
                         .px_1()
-                        .children(self.summary.rows.iter().map(metadata_row)),
+                        .children((0..self.summary.rows.len()).map(|i| self.metadata_row(i, cx))),
                 )
                 .children(self.scrollbar(
                     "meta-thumb",
@@ -353,6 +375,9 @@ impl HactoolGui {
                                             ButtonStyle::Ghost,
                                             true,
                                         )
+                                        // One stop per row would bury the rest; "Copy
+                                        // summary" copies the filtered paths.
+                                        .tab_stop(false)
                                         .on_click(
                                             cx.listener(move |this, _: &ClickEvent, _, cx| {
                                                 this.copy(copy_id.clone(), path.clone(), cx)
@@ -474,7 +499,7 @@ impl HactoolGui {
             uniform_list(
                 "log",
                 rows,
-                cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                     range
                         .map(|row| {
                             let ix = this.log_index(row);
@@ -485,14 +510,27 @@ impl HactoolGui {
                                 LineKind::Warn => theme::WARN,
                                 LineKind::Err => theme::ERR,
                             };
+                            let selected = this.highlight == Some(ix);
                             div()
+                                .id(("log-line", ix))
                                 .h(px(18.))
                                 .flex()
                                 .gap_2()
                                 .px_1()
                                 .whitespace_nowrap()
                                 .text_color(rgb(color))
-                                .when(this.highlight == Some(ix), |d| d.bg(rgb(theme::HOVER)))
+                                .cursor_pointer()
+                                .map(|d| {
+                                    if selected {
+                                        d.bg(rgb(theme::ACCENT_TINT))
+                                    } else {
+                                        d.hover(|s| s.bg(rgb(theme::FIELD)))
+                                    }
+                                })
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.highlight = (!selected).then_some(ix);
+                                    cx.notify();
+                                }))
                                 .child(line.text.clone())
                                 .when(line.repeats > 1, |d| {
                                     d.child(
