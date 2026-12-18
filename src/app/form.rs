@@ -115,7 +115,7 @@ impl HactoolGui {
                     .min_w_0()
                     .child(
                         div()
-                            .map(ui::single_line)
+                            .truncate()
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(file.name.clone()),
@@ -123,7 +123,7 @@ impl HactoolGui {
                     .when(!self.compact, |d| {
                         d.child(
                             div()
-                                .map(ui::single_line)
+                                .truncate()
                                 .text_size(px(ui::SMALL_TEXT))
                                 .text_color(rgb(theme::MUTED))
                                 .child(file.dir.clone()),
@@ -208,7 +208,7 @@ impl HactoolGui {
             })
             .child(
                 div()
-                    .map(ui::single_line)
+                    .truncate()
                     .text_size(px(ui::SMALL_TEXT))
                     .text_color(rgb(theme::MUTED))
                     .child(self.options_summary(cx)),

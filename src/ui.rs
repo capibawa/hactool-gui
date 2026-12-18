@@ -217,11 +217,6 @@ pub fn ellipsize(text: &str, max: usize) -> String {
     format!("{start}…{end}")
 }
 
-/// One line ending in "…"; gpui 0.2's `truncate()` drops the ellipsis inside flex rows.
-pub fn single_line<E: Styled>(el: E) -> E {
-    el.overflow_hidden().line_clamp(1).text_ellipsis()
-}
-
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut size = bytes as f64;

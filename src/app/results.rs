@@ -100,7 +100,7 @@ impl HactoolGui {
                     .flex_1()
                     .min_w_0()
                     .px_2()
-                    .map(ui::single_line)
+                    .truncate()
                     .text_size(px(ui::SMALL_TEXT))
                     .text_color(rgb(theme::MUTED))
                     .child(detail),
@@ -132,7 +132,7 @@ impl HactoolGui {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .map(ui::single_line)
+                        .truncate()
                         .text_color(rgb(theme::SUBTLE))
                         .child(row.label.clone()),
                 )
@@ -186,7 +186,7 @@ impl HactoolGui {
                 .id("info-rows")
                 .flex_none()
                 .px_1()
-                .map(ui::single_line)
+                .truncate()
                 .text_size(px(ui::SMALL_TEXT))
                 .text_color(rgb(theme::SUBTLE))
                 .tooltip(tooltip(pairs.join("\n")))
@@ -613,7 +613,7 @@ impl HactoolGui {
                         d.child(
                             div()
                                 .min_w_0()
-                                .map(ui::single_line)
+                                .truncate()
                                 .text_color(rgb(theme::WARN))
                                 .child(notice),
                         )
@@ -623,7 +623,7 @@ impl HactoolGui {
                             div()
                                 .id("first-error")
                                 .min_w_0()
-                                .map(ui::single_line)
+                                .truncate()
                                 .text_color(rgb(theme::ERR))
                                 .tooltip(tooltip(self.log[ix].text.clone()))
                                 .child(self.log[ix].text.clone()),
@@ -643,7 +643,7 @@ impl HactoolGui {
                         .id("out-name")
                         .min_w_0()
                         .max_w(px(220.))
-                        .map(ui::single_line)
+                        .truncate()
                         .text_color(rgb(theme::MUTED))
                         .tooltip(tooltip(out.display().to_string()))
                         .child(file_name(&out)),
@@ -676,13 +676,7 @@ fn path_cell(path: &str) -> impl IntoElement {
                 .text_color(rgb(theme::MUTED))
                 .child(prefix.to_string()),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .map(ui::single_line)
-                .child(name.to_string()),
-        )
+        .child(div().flex_1().min_w_0().truncate().child(name.to_string()))
 }
 
 fn panel() -> gpui::Div {
