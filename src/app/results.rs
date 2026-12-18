@@ -450,7 +450,8 @@ impl HactoolGui {
             )
     }
 
-    /// A draggable thumb over the right or bottom edge of a scrolled area, if it overflows.
+    /// A draggable thumb over the right or bottom edge of a scrolled area, if it overflows: a
+    /// thin pill that widens while hovered or dragged, in a wider strip that takes the clicks.
     pub(super) fn scrollbar(
         &self,
         id: &'static str,
@@ -458,32 +459,59 @@ impl HactoolGui {
         axis: Axis,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        const THICKNESS: f32 = 8.;
+        const STRIP: f32 = 10.;
+        const THIN: f32 = 4.;
+        const WIDE: f32 = 8.;
+        const INSET: f32 = 2.;
         let (start, len) = ui::scroll_thumb(&handle, axis)?;
-        let thumb = div().id(id).absolute();
-        let thumb = match axis {
-            Axis::Vertical => thumb.top(start).right(px(1.)).w(px(THICKNESS)).h(len),
-            Axis::Horizontal => thumb.left(start).bottom(px(1.)).h(px(THICKNESS)).w(len),
+        let dragging = self.scroll_drag.as_ref().is_some_and(|d| d.id == id);
+        let (idle, active) = (theme::colors().thumb, theme::colors().subtle);
+        // An id, as gpui tracks hover only for elements with one.
+        let pill = div()
+            .id("pill")
+            .rounded_full()
+            .bg(rgb(if dragging { active } else { idle }));
+        let thickness = px(if dragging { WIDE } else { THIN });
+        let pill = match axis {
+            Axis::Vertical => pill
+                .h_full()
+                .w(thickness)
+                .group_hover(id, move |s| s.w(px(WIDE)).bg(rgb(active))),
+            Axis::Horizontal => pill
+                .w_full()
+                .h(thickness)
+                .group_hover(id, move |s| s.h(px(WIDE)).bg(rgb(active))),
         };
-        Some(
-            thumb
-                .rounded_full()
-                .bg(rgb(theme::colors().thumb))
-                .hover(|s| s.bg(rgb(theme::colors().subtle)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        let grab =
-                            e.position.along(axis) - handle.bounds().origin.along(axis) - start;
-                        this.scroll_drag = Some(ThumbDrag {
-                            handle: handle.clone(),
-                            axis,
-                            grab,
-                        });
-                    }),
-                ),
-        )
+        // Aligned to the edge, so the pill widens inward.
+        let strip = div().id(id).group(id).absolute().flex();
+        let strip = match axis {
+            Axis::Vertical => strip
+                .top(start)
+                .right(px(INSET))
+                .w(px(STRIP))
+                .h(len)
+                .justify_end(),
+            Axis::Horizontal => strip
+                .left(start)
+                .bottom(px(INSET))
+                .h(px(STRIP))
+                .w(len)
+                .flex_col()
+                .justify_end(),
+        };
+        Some(strip.child(pill).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let grab = e.position.along(axis) - handle.bounds().origin.along(axis) - start;
+                this.scroll_drag = Some(ThumbDrag {
+                    id,
+                    handle: handle.clone(),
+                    axis,
+                    grab,
+                });
+            }),
+        ))
     }
 
     pub(super) fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -591,8 +619,8 @@ impl HactoolGui {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    // The horizontal thumb's lane, so it never covers the last line.
-                    .pb(px(10.))
+                    // The horizontal scrollbar's strip, so it never covers the last line.
+                    .pb(px(12.))
                     .font_family(theme::MONO_FONT)
                     .text_size(px(ui::SMALL_TEXT))
                     .child(lines)

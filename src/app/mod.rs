@@ -185,6 +185,8 @@ fn file_name(path: &Path) -> String {
 
 /// A scrollbar thumb being dragged.
 struct ThumbDrag {
+    /// The scrollbar's element id, so it stays wide while dragged.
+    id: &'static str,
     handle: ScrollHandle,
     axis: Axis,
     /// Where the pointer grabbed the thumb, from its start.
@@ -1173,6 +1175,7 @@ impl Render for HactoolGui {
                 };
                 if e.pressed_button != Some(MouseButton::Left) {
                     this.scroll_drag = None;
+                    cx.notify();
                     return;
                 }
                 let axis = drag.axis;
@@ -1185,7 +1188,11 @@ impl Render for HactoolGui {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.scroll_drag = None),
+                cx.listener(|this, _, _, cx| {
+                    if this.scroll_drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
             )
             .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
                 if ui::set_keyboard_focus(false) {
