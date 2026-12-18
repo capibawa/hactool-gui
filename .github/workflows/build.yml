@@ -44,13 +44,13 @@ jobs:
         run: cargo fmt --check
 
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo build --release --locked
-      - run: cargo test --release --locked
+      - run: cargo test --locked
+      - run: cargo build --profile dist --locked
 
       - name: Test bundled hactool
         shell: bash
         run: |
-          bin=target/release/hactool-gui
+          bin=target/dist/hactool-gui
           [ -f "$bin.exe" ] && bin="$bin.exe"
           printf 'PFS0\0\0\0\0\0\0\0\0\0\0\0\0' > empty.nsp
           "$bin" --hactool -t pfs0 -i empty.nsp | tee out.txt
@@ -64,10 +64,10 @@ jobs:
           mkdir "$dir"
           cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_LICENSES "$dir/"
           if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/hactool-gui.exe "$dir/"
+            cp target/dist/hactool-gui.exe "$dir/"
             7z a "$dir.zip" "$dir" > /dev/null
           else
-            cp target/release/hactool-gui "$dir/"
+            cp target/dist/hactool-gui "$dir/"
             tar czf "$dir.tar.gz" "$dir"
           fi
 

@@ -55,6 +55,8 @@ cargo build --release
 
 If you cloned without `--recursive`, run `git submodule update --init` first.
 
+The release archives use `cargo build --profile dist` instead, which links a smaller binary but takes a few minutes longer.
+
 You'll need a C compiler: MSVC on Windows, Xcode command line tools on macOS, gcc or clang on Linux. On Linux, gpui also needs a few system packages; see the list in [the CI workflow](.github/workflows/build.yml).
 
 ## License

@@ -20,3 +20,10 @@ gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
 
 [build-dependencies]
 cc = "1.13.0"
+
+# Smaller binaries for the release archives; fat LTO is too slow to link for everyday builds.
+[profile.dist]
+inherits = "release"
+lto = true
+codegen-units = 1
+strip = true
