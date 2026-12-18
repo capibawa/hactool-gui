@@ -431,7 +431,11 @@ impl HactoolGui {
         match tickets.as_slice() {
             [] => {}
             [one] => self.use_ticket(one, cx),
-            many => self.ticket = TicketNote::Ambiguous(many.len()),
+            many => {
+                self.ticket = TicketNote::Ambiguous(many.len());
+                // Its hint is in the options panel.
+                self.show_options = true;
+            }
         }
     }
 
@@ -450,6 +454,9 @@ impl HactoolGui {
             Ok(TitleKey::Personalized) => TicketNote::Personalized(file),
             Err(e) => TicketNote::Unreadable(format!("{file}: {e}").into()),
         };
+        if !matches!(self.ticket, TicketNote::Found { .. }) {
+            self.show_options = true;
+        }
         cx.notify();
     }
 
@@ -495,11 +502,27 @@ impl HactoolGui {
         );
     }
 
+    /// Why Inspect, or Extract when `extract`, can't start now.
+    fn blocker(&self, extract: bool, cx: &App) -> Option<&'static str> {
+        if self.file.is_none() {
+            Some("Open a file first")
+        } else if self.running() {
+            Some("hactool is already running")
+        } else if !self.inputs.allows(self.resolved_type(), extract) {
+            Some(if self.inputs.missing_keyset {
+                "The keyset file wasn't found"
+            } else {
+                "The title key under Options isn't valid"
+            })
+        } else if extract && self.out.read(cx).text().is_empty() {
+            Some("Choose an output folder")
+        } else {
+            None
+        }
+    }
+
     fn can_run(&self, extract: bool, cx: &App) -> bool {
-        self.file.is_some()
-            && !self.running()
-            && self.inputs.allows(self.resolved_type(), extract)
-            && (!extract || !self.out.read(cx).text().is_empty())
+        self.blocker(extract, cx).is_none()
     }
 
     fn run(&mut self, extract: bool, cx: &mut Context<Self>) {

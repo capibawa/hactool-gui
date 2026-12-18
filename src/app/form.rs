@@ -6,21 +6,30 @@ impl HactoolGui {
         if self.inputs.invalid_title_key {
             return Some((theme::ERR, "Enter exactly 32 hexadecimal digits".into()));
         }
+        // A failed ticket stays reported even beside a key typed earlier, which it didn't replace.
         match &self.ticket {
             TicketNote::Found { key, file } if *key == current => {
                 Some((theme::SUBTLE, format!("From {file}").into()))
             }
-            _ if !current.is_empty() => None,
             TicketNote::Personalized(file) => Some((
                 theme::WARN,
                 format!("{file} is personalized to one console, so its key can't be used").into(),
             )),
-            TicketNote::Ambiguous(n) => Some((
+            TicketNote::Unreadable(msg) => Some((theme::ERR, msg.clone())),
+            TicketNote::Ambiguous(n) if current.is_empty() => Some((
                 theme::WARN,
                 format!("{n} tickets in this folder; browse to pick one").into(),
             )),
-            TicketNote::Unreadable(msg) => Some((theme::ERR, msg.clone())),
             _ => None,
+        }
+    }
+
+    /// A problem in the options, shown beside the toggle even while they're collapsed.
+    pub(super) fn options_alert(&self) -> Option<(u32, &'static str)> {
+        if self.inputs.invalid_title_key {
+            Some((theme::ERR, "invalid title key"))
+        } else {
+            None
         }
     }
 
@@ -47,9 +56,6 @@ impl HactoolGui {
                 .filter(|(on, _)| *on)
                 .map(|(_, name)| name.to_string()),
         );
-        if self.inputs.invalid_title_key {
-            parts.push("invalid title key".into());
-        }
         parts.join(" · ")
     }
 
@@ -206,6 +212,15 @@ impl HactoolGui {
             } else {
                 "▸  Options"
             })
+            .when_some(self.options_alert(), |d, (color, text)| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(ui::SMALL_TEXT))
+                        .text_color(rgb(color))
+                        .child(text),
+                )
+            })
             .child(
                 div()
                     .truncate()
@@ -214,6 +229,12 @@ impl HactoolGui {
                     .child(self.options_summary(cx)),
             );
 
+        let run_button = |id, label, style, extract: bool| {
+            let blocker = self.blocker(extract, cx);
+            button(id, label, style, blocker.is_none())
+                .when_some(blocker, |b, why| b.tooltip(tooltip(why)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.run(extract, cx)))
+        };
         let actions = if self.running() {
             div().child(
                 button("stop", "Stop", ButtonStyle::Secondary, true)
@@ -223,24 +244,13 @@ impl HactoolGui {
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    button(
-                        "inspect",
-                        "Inspect",
-                        ButtonStyle::Secondary,
-                        self.can_run(false, cx),
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(false, cx))),
-                )
-                .child(
-                    button(
-                        "extract",
-                        "Extract",
-                        ButtonStyle::Primary,
-                        self.can_run(true, cx),
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(true, cx))),
-                )
+                .child(run_button(
+                    "inspect",
+                    "Inspect",
+                    ButtonStyle::Secondary,
+                    false,
+                ))
+                .child(run_button("extract", "Extract", ButtonStyle::Primary, true))
         };
 
         div()
