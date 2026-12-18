@@ -4,8 +4,9 @@ pub const FIELD: u32 = 0x23262f;
 pub const HOVER: u32 = 0x2b2f3a;
 pub const BORDER: u32 = 0x30343f;
 pub const TEXT: u32 = 0xd4d7e0;
-pub const SUBTLE: u32 = 0x9097a8;
-pub const MUTED: u32 = 0x5f6577;
+pub const SUBTLE: u32 = 0x9ca3b4;
+// At least 4.5:1 on BG and PANEL.
+pub const MUTED: u32 = 0x7f8697;
 pub const ACCENT: u32 = 0x7aa2f7;
 pub const ACCENT_HOVER: u32 = 0x9bb8fa;
 pub const ACCENT_TINT: u32 = 0x232b40;
