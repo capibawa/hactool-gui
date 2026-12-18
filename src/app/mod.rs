@@ -253,8 +253,8 @@ impl HactoolGui {
             Ok(saved) => (saved.unwrap_or_else(config::default_keys), None),
             Err(e) => (config::default_keys(), Some(e)),
         };
-        let keys = cx.new(|cx| TextInput::new(cx, "path to prod.keys", keys));
-        let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
+        let keys = cx.new(|cx| TextInput::new(cx, "Path to prod.keys", keys));
+        let out = cx.new(|cx| TextInput::new(cx, "Folder to extract to", ""));
         let titlekey = cx.new(|cx| TextInput::new(cx, "32 hex digits, for Rights ID titles", ""));
         let filter = cx.new(|cx| TextInput::new(cx, "Filter by name or extension, e.g. .nca", ""));
         let log_filter = cx.new(|cx| TextInput::new(cx, "Filter lines", ""));

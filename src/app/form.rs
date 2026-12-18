@@ -4,7 +4,11 @@ impl HactoolGui {
     pub(super) fn ticket_hint(&self, cx: &App) -> Option<(u32, SharedString)> {
         let current = self.titlekey.read(cx).text();
         if self.inputs.invalid_title_key {
-            return Some((theme::ERR, "Enter exactly 32 hexadecimal digits".into()));
+            let text = match self.blocked_note() {
+                Some(note) => format!("Enter exactly 32 hex digits · {note}"),
+                None => "Enter exactly 32 hex digits".into(),
+            };
+            return Some((theme::ERR, text.into()));
         }
         // A failed ticket stays reported even beside a key typed earlier, which it didn't replace.
         match &self.ticket {
@@ -363,18 +367,29 @@ impl HactoolGui {
             ))
     }
 
+    /// What a missing keyset or invalid title key blocks for the open file.
+    fn blocked_note(&self) -> Option<String> {
+        self.file.as_ref()?;
+        Some(match self.keyless_type() {
+            Some(t) => format!(
+                "Extract is blocked, but {} can be inspected without keys",
+                t.label()
+            ),
+            None => "Inspect and Extract are blocked".into(),
+        })
+    }
+
+    /// The file's type, if hactool can inspect it without keys.
+    fn keyless_type(&self) -> Option<FileType> {
+        self.resolved_type().filter(|t| t.inspects_without_keys())
+    }
+
     pub(super) fn keys_hint(&self, keys: &str) -> Option<(u32, SharedString)> {
-        let keyless = self
-            .resolved_type()
-            .filter(|t| t.inspects_without_keys())
-            .map(FileType::label);
+        let keyless = self.keyless_type().map(FileType::label);
         if self.inputs.missing_keyset {
-            let text = match (&keyless, &self.file) {
-                (Some(f), _) => format!(
-                    "Keyset file not found · Extract is blocked, but {f} can be inspected without keys"
-                ),
-                (None, Some(_)) => "Keyset file not found · Inspect and Extract are blocked".into(),
-                (None, None) => "Keyset file not found".into(),
+            let text = match self.blocked_note() {
+                Some(note) => format!("Keyset file not found · {note}"),
+                None => "Keyset file not found".into(),
             };
             return Some((theme::ERR, text.into()));
         }

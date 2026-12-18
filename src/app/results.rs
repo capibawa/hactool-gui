@@ -54,20 +54,28 @@ impl HactoolGui {
     }
 
     pub(super) fn render_results_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = ui::count(self.summary.files.len(), "file");
         let detail = match self.view {
-            View::Summary if !self.summary.files.is_empty() => format!(
-                "{} of {} files",
-                self.visible_files.len(),
-                self.summary.files.len()
-            ),
+            // "N of M" only while a filter hides some.
+            View::Summary if !self.summary.files.is_empty() => {
+                if self.filter.read(cx).text().is_empty() {
+                    files
+                } else {
+                    format!("{} of {files}", self.visible_files.len())
+                }
+            }
             View::Summary if self.summary.files_unlisted() => {
                 "hactool doesn't list files for archives this large; extract to see them".into()
             }
             View::Summary => String::new(),
             View::Log if self.visible_log.is_some() => {
-                format!("{} of {} lines", self.log_rows(), self.log.len())
+                format!(
+                    "{} of {}",
+                    self.log_rows(),
+                    ui::count(self.log.len(), "line")
+                )
             }
-            View::Log => format!("{} lines", self.log.len()),
+            View::Log => ui::count(self.log.len(), "line"),
         };
         let copy_label = match self.view {
             _ if self.selected_line().is_some() => "Copy line",

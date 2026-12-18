@@ -237,6 +237,15 @@ pub fn ellipsize(text: &str, max: usize) -> String {
     format!("{start}…{end}")
 }
 
+/// `n` of `noun`, as "1 file" or "3 files".
+pub fn count(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
+}
+
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut size = bytes as f64;
@@ -260,6 +269,13 @@ mod tests {
     fn ellipsizes_the_middle() {
         assert_eq!(ellipsize("game_out_2", 20), "game_out_2");
         assert_eq!(ellipsize("abcdefghij", 7), "abc…hij");
+    }
+
+    #[test]
+    fn counts_in_the_singular_and_plural() {
+        assert_eq!(count(1, "line"), "1 line");
+        assert_eq!(count(0, "file"), "0 files");
+        assert_eq!(count(12, "file"), "12 files");
     }
 
     #[test]
