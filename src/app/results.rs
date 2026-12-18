@@ -161,6 +161,7 @@ impl HactoolGui {
                         .children(self.scrollbar(
                             "rows-thumb",
                             self.rows_scroll.0.borrow().base_handle.clone(),
+                            Axis::Vertical,
                             cx,
                         )),
                 );
@@ -205,7 +206,12 @@ impl HactoolGui {
                         .px_1()
                         .children(self.summary.rows.iter().map(metadata_row)),
                 )
-                .children(self.scrollbar("meta-thumb", self.meta_scroll.clone(), cx))
+                .children(self.scrollbar(
+                    "meta-thumb",
+                    self.meta_scroll.clone(),
+                    Axis::Vertical,
+                    cx,
+                ))
                 .into_any_element()
         };
 
@@ -361,6 +367,7 @@ impl HactoolGui {
                 .children(self.scrollbar(
                     "files-thumb",
                     self.files_scroll.0.borrow().base_handle.clone(),
+                    Axis::Vertical,
                     cx,
                 ))
                 .into_any_element()
@@ -385,32 +392,35 @@ impl HactoolGui {
             )
     }
 
-    /// A draggable thumb over the right edge of a scrolled area, if it overflows.
+    /// A draggable thumb over the right or bottom edge of a scrolled area, if it overflows.
     pub(super) fn scrollbar(
         &self,
         id: &'static str,
         handle: ScrollHandle,
+        axis: Axis,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let (top, height) = ui::scroll_thumb(&handle)?;
+        const THICKNESS: f32 = 8.;
+        let (start, len) = ui::scroll_thumb(&handle, axis)?;
+        let thumb = div().id(id).absolute();
+        let thumb = match axis {
+            Axis::Vertical => thumb.top(start).right(px(1.)).w(px(THICKNESS)).h(len),
+            Axis::Horizontal => thumb.left(start).bottom(px(1.)).h(px(THICKNESS)).w(len),
+        };
         Some(
-            div()
-                .id(id)
-                .absolute()
-                .top(top)
-                .right(px(1.))
-                .w(px(6.))
-                .h(height)
+            thumb
                 .rounded_full()
-                .bg(rgb(theme::BORDER))
-                .hover(|s| s.bg(rgb(theme::MUTED)))
+                .bg(rgb(theme::THUMB))
+                .hover(|s| s.bg(rgb(theme::SUBTLE)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        let grab = e.position.y - handle.bounds().top() - top;
+                        let grab =
+                            e.position.along(axis) - handle.bounds().origin.along(axis) - start;
                         this.scroll_drag = Some(ThumbDrag {
                             handle: handle.clone(),
+                            axis,
                             grab,
                         });
                     }),
@@ -510,18 +520,27 @@ impl HactoolGui {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    // The horizontal thumb's lane, so it never covers the last line.
+                    .pb(px(10.))
                     .font_family(theme::MONO_FONT)
                     .text_size(px(ui::SMALL_TEXT))
                     .child(lines)
                     .children(self.scrollbar(
                         "log-thumb",
                         self.log_scroll.0.borrow().base_handle.clone(),
+                        Axis::Vertical,
+                        cx,
+                    ))
+                    .children(self.scrollbar(
+                        "log-thumb-x",
+                        self.log_scroll.0.borrow().base_handle.clone(),
+                        Axis::Horizontal,
                         cx,
                     )),
             )
             .when(rows > 0 && !self.log_at_bottom(), |d| {
                 d.child(
-                    div().absolute().bottom(px(10.)).right(px(16.)).child(
+                    div().absolute().bottom(px(22.)).right(px(16.)).child(
                         button(
                             "jump-latest",
                             "Jump to latest ↓",

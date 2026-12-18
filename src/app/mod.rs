@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, ClickEvent, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    FontWeight, KeyBinding, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent,
+    Along, App, Axis, ClickEvent, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle,
+    Focusable, FontWeight, KeyBinding, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent,
     MouseMoveEvent, PathPromptOptions, Pixels, ScrollHandle, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
     transparent_black, uniform_list,
@@ -168,7 +168,8 @@ fn file_name(path: &Path) -> String {
 /// A scrollbar thumb being dragged.
 struct ThumbDrag {
     handle: ScrollHandle,
-    /// Where the pointer grabbed the thumb, from its top.
+    axis: Axis,
+    /// Where the pointer grabbed the thumb, from its start.
     grab: Pixels,
 }
 
@@ -995,9 +996,11 @@ impl Render for HactoolGui {
                     this.scroll_drag = None;
                     return;
                 }
+                let axis = drag.axis;
                 ui::drag_thumb(
                     &drag.handle,
-                    e.position.y - drag.handle.bounds().top() - drag.grab,
+                    axis,
+                    e.position.along(axis) - drag.handle.bounds().origin.along(axis) - drag.grab,
                 );
                 cx.notify();
             }))

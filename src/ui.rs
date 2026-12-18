@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyView, App, Context, Div, ElementId, Pixels, ScrollHandle, SharedString, Stateful, Window,
-    div, point, prelude::*, px, rgb, transparent_black,
+    Along, AnyView, App, Axis, Context, Div, ElementId, Pixels, ScrollHandle, SharedString,
+    Stateful, Window, div, prelude::*, px, rgb, transparent_black,
 };
 
 use crate::theme;
@@ -170,38 +170,45 @@ pub fn label(text: &'static str) -> Div {
         .child(text)
 }
 
-const MIN_THUMB_H: f32 = 24.;
+const MIN_THUMB_LEN: f32 = 24.;
 
-/// The scrollbar thumb's top and height within the viewport, if the content overflows.
-pub fn scroll_thumb(handle: &ScrollHandle) -> Option<(Pixels, Pixels)> {
-    let viewport = handle.bounds().size.height;
-    let max = handle.max_offset().y;
-    if max <= px(0.) || viewport <= px(MIN_THUMB_H) {
-        return None;
+fn clamp(value: Pixels, min: Pixels, max: Pixels) -> Pixels {
+    if value < min {
+        min
+    } else if value > max {
+        max
+    } else {
+        value
     }
-    let mut height = viewport * (viewport / (viewport + max));
-    if height < px(MIN_THUMB_H) {
-        height = px(MIN_THUMB_H);
-    }
-    let top = (viewport - height) * (-handle.offset().y / max);
-    Some((top, height))
 }
 
-/// Scrolls so the thumb's top sits at `top`, relative to the viewport.
-pub fn drag_thumb(handle: &ScrollHandle, top: Pixels) {
-    let Some((_, height)) = scroll_thumb(handle) else {
+/// The scrollbar thumb's start and length along `axis` within the viewport, if the content
+/// overflows that way.
+pub fn scroll_thumb(handle: &ScrollHandle, axis: Axis) -> Option<(Pixels, Pixels)> {
+    let viewport = handle.bounds().size.along(axis);
+    let max = handle.max_offset().along(axis);
+    if max <= px(0.) || viewport <= px(MIN_THUMB_LEN) {
+        return None;
+    }
+    let len = viewport * (viewport / (viewport + max));
+    let len = if len < px(MIN_THUMB_LEN) {
+        px(MIN_THUMB_LEN)
+    } else {
+        len
+    };
+    let start = (viewport - len) * (-handle.offset().along(axis) / max);
+    Some((start, len))
+}
+
+/// Scrolls so the thumb starts at `start`, relative to the viewport.
+pub fn drag_thumb(handle: &ScrollHandle, axis: Axis, start: Pixels) {
+    let Some((_, len)) = scroll_thumb(handle, axis) else {
         return;
     };
-    let range = handle.bounds().size.height - height;
-    let top = if top < px(0.) {
-        px(0.)
-    } else if top > range {
-        range
-    } else {
-        top
-    };
-    let y = -handle.max_offset().y * (top / range);
-    handle.set_offset(point(handle.offset().x, y));
+    let range = handle.bounds().size.along(axis) - len;
+    let start = clamp(start, px(0.), range);
+    let offset = -handle.max_offset().along(axis) * (start / range);
+    handle.set_offset(handle.offset().apply_along(axis, |_| offset));
 }
 
 /// Shortens `text` to `max` characters, keeping both ends.
