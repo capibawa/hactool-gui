@@ -202,6 +202,8 @@ pub struct HactoolGui {
     highlight: Option<usize>,
     /// Which copy button last succeeded, for feedback.
     copied: Option<SharedString>,
+    /// Why the last paste or drop was ignored, shown briefly in the status bar.
+    notice: Option<SharedString>,
     compact: bool,
     status: Status,
     /// Validity of the keyset and title key fields.
@@ -258,6 +260,7 @@ impl HactoolGui {
             scroll_drag: None,
             highlight: None,
             copied: None,
+            notice: None,
             compact: false,
             status: Status::Idle,
             inputs: KeyInputs::default(),
@@ -330,6 +333,7 @@ impl HactoolGui {
 
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.occupied = None;
+        self.notice = None;
         let absolute = std::path::absolute(path);
         let path = absolute.as_deref().unwrap_or(path);
         let file = SelectedFile::new(path);
@@ -751,12 +755,38 @@ impl HactoolGui {
 
     fn paste_path(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            self.show_notice("The clipboard has no text to open", cx);
             return;
         };
-        let path = PathBuf::from(text.trim().trim_matches('"'));
+        self.open_path(Path::new(text.trim().trim_matches('"')), cx);
+    }
+
+    /// Opens `path` if it's a file, else says why not.
+    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         if path.is_file() {
-            self.set_file(&path, cx);
+            self.set_file(path, cx);
+        } else if path.is_dir() {
+            self.show_notice("That's a folder; open a file inside it", cx);
+        } else {
+            let name = ellipsize(&path.display().to_string(), 60);
+            self.show_notice(format!("No file at {name}"), cx);
         }
+    }
+
+    fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        self.notice = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref() == Some(&text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn options_summary(&self, cx: &App) -> String {
@@ -1725,6 +1755,15 @@ impl HactoolGui {
                     .min_w_0()
                     .gap_2()
                     .child(div().flex_none().text_color(rgb(theme::SUBTLE)).child(text))
+                    .when_some(self.notice.clone(), |d, notice| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .map(ui::single_line)
+                                .text_color(rgb(theme::WARN))
+                                .child(notice),
+                        )
+                    })
                     .when_some(error, |d, ix| {
                         d.child(
                             div()
@@ -1874,9 +1913,12 @@ impl Render for HactoolGui {
                     cx.notify();
                 }
             }))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(theme::DROP_TARGET)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                if let Some(path) = paths.paths().iter().find(|p| p.is_file()) {
-                    this.set_file(path, cx);
+                let paths = paths.paths();
+                let path = paths.iter().find(|p| p.is_file()).or(paths.first());
+                if let Some(path) = path {
+                    this.open_path(path, cx);
                 }
             }))
             .size_full()
