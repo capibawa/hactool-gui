@@ -112,58 +112,62 @@ impl HactoolGui {
             );
         };
 
-        card.tooltip(tooltip(file.path.display().to_string()))
-            .child(
-                div()
-                    .size(px(if self.compact { 28. } else { 42. }))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .bg(rgb(theme::FIELD))
-                    .text_color(rgb(theme::ACCENT))
-                    .text_size(px(if self.compact { 9. } else { 11. }))
-                    .font_weight(FontWeight::BOLD)
-                    .child(file.ext.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
+        card.child(
+            div()
+                .size(px(if self.compact { 28. } else { 42. }))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(rgb(theme::FIELD))
+                .text_color(rgb(theme::ACCENT))
+                .text_size(px(if self.compact { 9. } else { 11. }))
+                .font_weight(FontWeight::BOLD)
+                .child(file.ext.clone()),
+        )
+        .child(
+            div()
+                .id("file-name")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                // Here rather than on the card, so the close button can have its own.
+                .tooltip(tooltip(file.path.display().to_string()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(file.name.clone()),
+                )
+                .when(!self.compact, |d| {
+                    d.child(
                         div()
                             .truncate()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(file.name.clone()),
+                            .text_size(px(ui::SMALL_TEXT))
+                            .text_color(rgb(theme::MUTED))
+                            .child(file.dir.clone()),
                     )
-                    .when(!self.compact, |d| {
-                        d.child(
-                            div()
-                                .truncate()
-                                .text_size(px(ui::SMALL_TEXT))
-                                .text_color(rgb(theme::MUTED))
-                                .child(file.dir.clone()),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(theme::SUBTLE))
-                    .child(file.size.clone()),
-            )
-            .child(
-                button("clear-file", "✕", ButtonStyle::Ghost, !self.running()).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.clear_file(cx);
-                    }),
-                ),
-            )
+                }),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme::SUBTLE))
+                .child(file.size.clone()),
+        )
+        .child(
+            button("clear-file", "✕", ButtonStyle::Ghost, !self.running())
+                .size(px(ui::CONTROL_H))
+                .text_size(px(14.))
+                .tooltip(tooltip("Close file"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.clear_file(cx);
+                })),
+        )
     }
 
     pub(super) fn render_field_row(
