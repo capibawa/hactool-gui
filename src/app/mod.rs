@@ -352,11 +352,24 @@ impl HactoolGui {
         self.intype.or(file.detected)
     }
 
+    /// Refuses to change the file mid-run, which would put the old run's results under it.
+    fn busy(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.running() {
+            self.show_notice("Stop hactool before changing the file", cx);
+        }
+        self.running()
+    }
+
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.busy(cx) {
+            return;
+        }
         self.occupied = None;
         if self.notice.as_ref().is_some_and(|n| !n.error) {
             self.notice = None;
         }
+        self.reset_results(cx);
+        self.status = Status::Idle;
         let absolute = std::path::absolute(path);
         let path = absolute.as_deref().unwrap_or(path);
         let file = SelectedFile::new(path);
@@ -379,9 +392,18 @@ impl HactoolGui {
     }
 
     fn clear_file(&mut self, cx: &mut Context<Self>) {
+        if self.busy(cx) {
+            return;
+        }
         self.occupied = None;
         self.file = None;
+        self.intype = None;
+        if self.auto_out.take() == Some(self.out.read(cx).text()) {
+            self.out.update(cx, |i, cx| i.set_text("", cx));
+        }
         self.forget_ticket(cx);
+        self.reset_results(cx);
+        self.status = Status::Idle;
         cx.notify();
     }
 
@@ -457,7 +479,9 @@ impl HactoolGui {
     }
 
     fn browse_file(&mut self, cx: &mut Context<Self>) {
-        self.pick_path(false, |this, path, cx| this.set_file(&path, cx), cx);
+        if !self.busy(cx) {
+            self.pick_path(false, |this, path, cx| this.set_file(&path, cx), cx);
+        }
     }
 
     fn browse_into(&mut self, input: Entity<TextInput>, directory: bool, cx: &mut Context<Self>) {

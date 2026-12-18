@@ -137,12 +137,12 @@ impl HactoolGui {
                     .child(file.size.clone()),
             )
             .child(
-                button("clear-file", "✕", ButtonStyle::Ghost, true).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
+                button("clear-file", "✕", ButtonStyle::Ghost, !self.running()).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.clear_file(cx);
-                    },
-                )),
+                    }),
+                ),
             )
     }
 
