@@ -302,14 +302,15 @@ impl HactoolGui {
             }))
         });
 
+        // Each hint ends with hactool's own option, for those who know it.
         macro_rules! flag {
-            ($label:literal, $field:ident) => {
-                chip($label, $label, self.flags.$field).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
+            ($label:literal, $field:ident, $hint:literal) => {
+                chip($label, $label, self.flags.$field)
+                    .tooltip(tooltip($hint))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.flags.$field = !this.flags.$field;
                         cx.notify();
-                    },
-                ))
+                    }))
             };
         }
 
@@ -346,10 +347,27 @@ impl HactoolGui {
                         .flex()
                         .flex_wrap()
                         .gap_1()
-                        .child(flag!("Verify hashes", verify))
-                        .child(flag!("Keep raw", raw))
-                        .child(flag!("Dev keys", dev))
-                        .child(flag!("List RomFS", listromfs)),
+                        .child(flag!(
+                            "Verify hashes",
+                            verify,
+                            "Check hashes and signatures while reading the file (-y)"
+                        ))
+                        .child(flag!(
+                            "Keep raw",
+                            raw,
+                            "Save data as stored, without unpacking it (-r)"
+                        ))
+                        .child(flag!(
+                            "Dev keys",
+                            dev,
+                            "Decrypt with development keys instead of retail ones (-d)"
+                        ))
+                        .child(flag!(
+                            "List RomFS",
+                            listromfs,
+                            "List the files in RomFS; Extract then lists them instead of \
+                             saving them (--listromfs)"
+                        )),
                 ),
             )
             .child(div().flex_none().child(self.render_field_row(
