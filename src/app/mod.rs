@@ -169,6 +169,12 @@ struct ThumbDrag {
     grab: Pixels,
 }
 
+struct Notice {
+    text: SharedString,
+    /// Errors stay until dismissed; other notices fade.
+    error: bool,
+}
+
 /// What the last ticket lookup found.
 enum TicketNote {
     None,
@@ -212,8 +218,8 @@ pub struct HactoolGui {
     highlight: Option<usize>,
     /// Which copy button last succeeded, for feedback.
     copied: Option<SharedString>,
-    /// Why the last paste or drop was ignored, shown briefly in the status bar.
-    notice: Option<SharedString>,
+    /// Shown in the status bar.
+    notice: Option<Notice>,
     compact: bool,
     /// What the window title was last set to.
     window_title: SharedString,
@@ -284,7 +290,7 @@ impl HactoolGui {
         };
         this.check_inputs(cx);
         if let Some(e) = settings_error {
-            this.show_notice(format!("Couldn't read saved settings: {e}"), cx);
+            this.show_error(format!("Couldn't read saved settings: {e}"), cx);
         }
         if let Some(path) = initial {
             this.open_path(&path, cx);
@@ -348,7 +354,9 @@ impl HactoolGui {
 
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.occupied = None;
-        self.notice = None;
+        if self.notice.as_ref().is_some_and(|n| !n.error) {
+            self.notice = None;
+        }
         let absolute = std::path::absolute(path);
         let path = absolute.as_deref().unwrap_or(path);
         let file = SelectedFile::new(path);
@@ -441,8 +449,8 @@ impl HactoolGui {
                     }
                 }
                 Ok(Ok(None)) => {}
-                Ok(Err(e)) => this.show_notice(format!("Couldn't open the file dialog: {e}"), cx),
-                Err(_) => this.show_notice("The file dialog closed unexpectedly", cx),
+                Ok(Err(e)) => this.show_error(format!("Couldn't open the file dialog: {e}"), cx),
+                Err(_) => this.show_error("The file dialog closed unexpectedly", cx),
             });
         })
         .detach();
@@ -519,7 +527,7 @@ impl HactoolGui {
         }
         self.occupied = None;
         if let Err(e) = config::save_keys(&keys) {
-            self.show_notice(format!("Couldn't save the keyset path: {e}"), cx);
+            self.show_error(format!("Couldn't save the keyset path: {e}"), cx);
         }
         self.reset_results(cx);
 
@@ -803,20 +811,33 @@ impl HactoolGui {
         }
     }
 
+    /// A passing message, such as why a paste was ignored.
     fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
-        self.notice = Some(text.clone());
+        self.notice = Some(Notice {
+            text: text.clone(),
+            error: false,
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(4)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.notice.as_ref() == Some(&text) {
+                if this.notice.as_ref().is_some_and(|n| n.text == text) {
                     this.notice = None;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// A failure the user should read, kept until dismissed.
+    fn show_error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: true,
+        });
+        cx.notify();
     }
 
     fn clear_filter(&mut self, cx: &mut Context<Self>) {

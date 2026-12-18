@@ -609,13 +609,19 @@ impl HactoolGui {
                     .min_w_0()
                     .gap_2()
                     .child(div().flex_none().text_color(rgb(theme::SUBTLE)).child(text))
-                    .when_some(self.notice.clone(), |d, notice| {
+                    .when_some(self.notice.as_ref(), |d, notice| {
                         d.child(
                             div()
+                                .id("notice")
                                 .min_w_0()
                                 .truncate()
-                                .text_color(rgb(theme::WARN))
-                                .child(notice),
+                                .text_color(rgb(if notice.error {
+                                    theme::ERR
+                                } else {
+                                    theme::WARN
+                                }))
+                                .tooltip(tooltip(notice.text.clone()))
+                                .child(notice.text.clone()),
                         )
                     })
                     .when_some(error, |d, ix| {
@@ -630,6 +636,16 @@ impl HactoolGui {
                         )
                     }),
             )
+            .when(self.notice.as_ref().is_some_and(|n| n.error), |d| {
+                d.child(
+                    button("dismiss-notice", "Dismiss", ButtonStyle::Ghost, true).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .when_some(error, |d, ix| {
                 d.child(
                     button("show-error", "Show in log", ButtonStyle::Ghost, true).on_click(
