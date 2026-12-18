@@ -1906,6 +1906,8 @@ dependencies = [
  "ctr",
  "gpui",
  "gpui_platform",
+ "hmac",
+ "sha2",
  "unicode-segmentation",
  "xts-mode",
 ]

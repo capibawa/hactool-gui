@@ -67,13 +67,15 @@ fn main() {
     ];
 
     let mut sources = c_files(root);
-    // aes.c is replaced by src/crypto.rs, which uses hardware AES on every platform.
+    // Replaced by src/crypto, which uses hardware AES and SHA-256 on every platform.
+    let replaced = ["aes.c", "sha.c"];
     sources.retain(|p| {
-        p.file_name().unwrap() != "aes.c" && !patched.iter().any(|q| q.file_name() == p.file_name())
+        let name = p.file_name().unwrap();
+        !replaced.iter().any(|r| name == *r) && !patched.iter().any(|q| q.file_name() == Some(name))
     });
     sources.extend(patched);
     sources.push("compat/io.c".into());
-    sources.push("compat/aes.c".into());
+    sources.push("compat/crypto.c".into());
 
     let mut hactool = cc::Build::new();
     hactool

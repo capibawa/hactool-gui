@@ -1,8 +1,4 @@
-// hactool's AES interface (vendor/hactool/aes.h), backed by RustCrypto instead of the vendored
-// Mbed TLS 2.6.1, whose hardware AES path only builds with GCC. These crates pick AES-NI or the
-// ARMv8 AES instructions at runtime, which made AES-CTR about 30x faster under MSVC.
-//
-// Behavior matches the Mbed TLS wrapper it replaces, except that CBC decryption now writes the
+// hactool's aes.h. Behavior matches the Mbed TLS wrapper it replaces, except that CBC decryption now writes the
 // final block, and chains from it: Mbed TLS held it back for padding handling and hactool never
 // flushed it.
 
@@ -16,22 +12,16 @@ use aes::cipher::{
 use cmac::{Cmac, Mac};
 use xts_mode::Xts128;
 
+use super::fatal;
+
 const BLOCK: usize = 16;
 
 unsafe extern "C" {
-    // `aes_mode_t` values, from compat/aes.c so they can't drift from aes.h.
+    // `aes_mode_t` values, from compat/crypto.c so they can't drift from aes.h.
     static hactool_aes_mode_ecb: c_int;
     static hactool_aes_mode_ctr: c_int;
     static hactool_aes_mode_xts: c_int;
     static hactool_aes_mode_cbc: c_int;
-    // C's, so hactool's stdio is flushed as with its own FATAL_ERROR.
-    fn exit(status: c_int) -> !;
-}
-
-/// Reports like hactool's `FATAL_ERROR` and exits.
-fn fatal(message: &str) -> ! {
-    eprintln!("Error: {message}");
-    unsafe { exit(1) }
 }
 
 enum Cipher {
