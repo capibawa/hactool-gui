@@ -747,7 +747,10 @@ impl HactoolGui {
     fn log_at_bottom(&self) -> bool {
         let state = self.log_scroll.0.borrow();
         let handle = &state.base_handle;
-        handle.offset().y + handle.max_offset().y <= px(1.)
+        let max = handle.max_offset().y;
+        // A wheel moves the offset at once, even past the ends; layout clamps it only after
+        // render. A log with nothing to scroll is always at its end.
+        max <= px(0.) || handle.offset().y + max <= px(1.)
     }
 
     fn jump_to_latest(&mut self) {
