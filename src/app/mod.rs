@@ -44,6 +44,8 @@ actions!(
 
 /// Window height below which the layout tightens.
 const COMPACT_HEIGHT: f32 = 560.;
+/// The results area keeps this much; the options panel scrolls instead.
+const RESULTS_MIN_H: f32 = 120.;
 
 /// Shown after one Esc during an extraction; a second Esc while it shows stops.
 const CONFIRM_STOP: &str = "Press Esc again to stop extracting. Files written so far are kept.";
@@ -217,6 +219,7 @@ pub struct HactoolGui {
     files_scroll: UniformListScrollHandle,
     rows_scroll: UniformListScrollHandle,
     meta_scroll: ScrollHandle,
+    options_scroll: ScrollHandle,
     scroll_drag: Option<ThumbDrag>,
     /// Log line the user jumped to.
     highlight: Option<usize>,
@@ -282,6 +285,7 @@ impl HactoolGui {
             files_scroll: UniformListScrollHandle::new(),
             rows_scroll: UniformListScrollHandle::new(),
             meta_scroll: ScrollHandle::new(),
+            options_scroll: ScrollHandle::new(),
             scroll_drag: None,
             highlight: None,
             copied: None,

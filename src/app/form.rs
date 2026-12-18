@@ -297,20 +297,29 @@ impl HactoolGui {
             };
         }
 
-        let row = |name: &'static str| div().flex().items_center().gap_2().child(label(name));
+        let row = |name: &'static str| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(label(name))
+        };
 
-        div()
+        let content = div()
+            .id("options")
             .flex()
             .flex_col()
+            .min_h_0()
             .gap_2()
             .p_3()
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(theme::PANEL))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
+            .overflow_y_scroll()
+            .track_scroll(&self.options_scroll)
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .gap_2()
                     .child(label("Type").pt(px(3.)))
                     .child(div().flex().flex_1().flex_wrap().gap_1().children(types)),
@@ -327,11 +336,29 @@ impl HactoolGui {
                         .child(flag!("list romfs", listromfs)),
                 ),
             )
-            .child(self.render_field_row(
+            .child(div().flex_none().child(self.render_field_row(
                 "Title key",
                 &self.titlekey,
                 self.ticket_hint(cx),
                 |this, cx| this.pick_path(false, |this, path, cx| this.use_ticket(&path, cx), cx),
+                cx,
+            )));
+
+        // Shrinks and scrolls in a short window, so the results keep their room.
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .rounded(px(ui::PANEL_RADIUS))
+            .bg(rgb(theme::PANEL))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .child(content)
+            .children(self.scrollbar(
+                "options-thumb",
+                self.options_scroll.clone(),
+                Axis::Vertical,
                 cx,
             ))
     }

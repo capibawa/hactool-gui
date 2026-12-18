@@ -10,28 +10,33 @@ impl HactoolGui {
                 (format!("{MOD_KEY}+E"), "extract"),
                 ("Esc".into(), "stop"),
             ];
-            return panel().flex().items_center().justify_center().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_size(px(ui::SMALL_TEXT))
-                    .text_color(rgb(theme::MUTED))
-                    .children(shortcuts.into_iter().map(|(keys, what)| {
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w(px(70.))
-                                    .flex()
-                                    .justify_end()
-                                    .text_color(rgb(theme::SUBTLE))
-                                    .child(keys),
-                            )
-                            .child(what)
-                    })),
-            );
+            return panel()
+                .min_h(px(RESULTS_MIN_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_size(px(ui::SMALL_TEXT))
+                        .text_color(rgb(theme::MUTED))
+                        .children(shortcuts.into_iter().map(|(keys, what)| {
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(70.))
+                                        .flex()
+                                        .justify_end()
+                                        .text_color(rgb(theme::SUBTLE))
+                                        .child(keys),
+                                )
+                                .child(what)
+                        })),
+                );
         }
 
         let body = match self.view {
@@ -42,7 +47,7 @@ impl HactoolGui {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
+            .min_h(px(RESULTS_MIN_H))
             .gap_1()
             .child(self.render_results_header(cx))
             .child(body)
