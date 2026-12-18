@@ -22,13 +22,13 @@ The builds aren't signed, so your OS may warn you the first time:
 
 1. Drop a file on the window, click the file area to browse, or paste a path with Ctrl+V.
 2. Set your keyset. `~/.switch/prod.keys` is used if it exists. Your choice is remembered.
-3. Click **Info** or **Extract**.
+3. Click **Inspect** or **Extract**.
 
-After **Info**, the summary shows the metadata, sections, and file sizes hactool reported. Click **Raw output** to see the complete log. Formats without summary fields open directly in the log.
+After **Inspect**, the summary shows the metadata, sections, and file sizes hactool reported. Click **Raw output** to see the complete log. Formats without summary fields open directly in the log.
 
-Extract writes to `<name>_out` next to the input file. You can change the output folder before extracting. If it already contains files, choose **Use fresh sibling** for a numbered folder or **Extract here anyway** to reuse it. After a stopped or failed extraction, **Open folder** lets you inspect partial output.
+Extract writes to `<name>_out` next to the input file. You can change the output folder before extracting. If it already contains files, choose **Extract to `<name>_out_2`** for a numbered folder or **Extract here anyway** to reuse it. After a stopped or failed extraction, **Open partial output** lets you inspect what was written.
 
-The file type is detected from the extension. You can override it, along with a few hactool flags, under **Options**.
+The file type is detected from the extension, the file name (`package1`, `package2`, `BOOT0`) or the file's header. You can override it, along with a few hactool flags, under **Options**.
 
 Some NCAs need a title key. If a ticket (`.tik`) sits next to the NCA, its key is filled in for you. You can also browse to a ticket or paste the key.
 
@@ -36,9 +36,10 @@ Some NCAs need a title key. If a ticket (`.tik`) sits next to the NCA, its key i
 | --- | --- |
 | Ctrl+O | Open a file |
 | Ctrl+V | Paste a file path |
-| Ctrl+I | Info |
+| Ctrl+I | Inspect |
 | Ctrl+E or Ctrl+Enter | Extract |
 | Esc | Stop |
+| Ctrl+F | Filter the file list |
 | Ctrl+L | Clear the log |
 | Tab / Shift+Tab | Next / previous field |
 
