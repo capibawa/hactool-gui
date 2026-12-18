@@ -3,11 +3,12 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    App, Bounds, ClickEvent, ClipboardItem, ContentMask, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ShapedLine, SharedString, Stateful, Style, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, anchored, deferred, div, fill, point, prelude::*, px,
+    relative, rgb, rgba, size,
 };
 use unicode_segmentation::*;
 
@@ -115,6 +116,8 @@ pub struct TextInput {
     redo: Vec<Snapshot>,
     /// Where the last typed word ends, so a word's keystrokes undo together.
     typing_at: Option<usize>,
+    /// Where the right-click menu is open.
+    menu: Option<Point<Pixels>>,
 }
 
 fn is_word(c: char) -> bool {
@@ -191,6 +194,7 @@ impl TextInput {
             undo: Vec::new(),
             redo: Vec::new(),
             typing_at: None,
+            menu: None,
         }
     }
 
@@ -374,9 +378,91 @@ impl TextInput {
         }
     }
 
-    /// Esc leaves the field, so window shortcuts apply again.
+    /// Opens the edit menu, keeping a selection that was clicked inside.
+    fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let index = self.index_for_mouse_position(event.position);
+        if !(self.selected_range.start..=self.selected_range.end).contains(&index) {
+            self.move_to(index, cx);
+        }
+        self.menu = Some(event.position);
+        cx.notify();
+    }
+
+    /// Esc closes the menu, else leaves the field so window shortcuts apply again.
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        window.blur(cx);
+        if self.menu.take().is_some() {
+            cx.notify();
+        } else {
+            window.blur(cx);
+        }
+    }
+
+    fn render_menu(&self, position: Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_selection = !self.selected_range.is_empty();
+        let can_paste = cx
+            .read_from_clipboard()
+            .is_some_and(|c| c.text().is_some_and(|t| !t.is_empty()));
+        let item = |id: &'static str,
+                    label: &'static str,
+                    enabled: bool,
+                    run: fn(&mut Self, &mut Window, &mut Context<Self>)|
+         -> Stateful<gpui::Div> {
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded(px(crate::ui::RADIUS))
+                .text_color(rgb(if enabled { theme::TEXT } else { theme::MUTED }))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(rgb(theme::HOVER)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.menu = None;
+                            run(this, window, cx);
+                        }))
+                })
+                .child(label)
+        };
+        deferred(
+            anchored().position(position).snap_to_window().child(
+                div()
+                    .occlude()
+                    .min_w(px(140.))
+                    .p_1()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(crate::ui::RADIUS))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .bg(rgb(theme::FIELD))
+                    .text_size(px(13.))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }))
+                    .child(item("cut", "Cut", has_selection, |this, w, cx| {
+                        this.cut(&Cut, w, cx)
+                    }))
+                    .child(item("copy", "Copy", has_selection, |this, w, cx| {
+                        this.copy(&Copy, w, cx)
+                    }))
+                    .child(item("paste", "Paste", can_paste, |this, w, cx| {
+                        this.paste(&Paste, w, cx)
+                    }))
+                    .child(item(
+                        "select-all",
+                        "Select all",
+                        !self.content.is_empty(),
+                        |this, w, cx| this.select_all(&SelectAll, w, cx),
+                    )),
+            ),
+        )
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -872,6 +958,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -888,6 +975,9 @@ impl Render for TextInput {
                 theme::BORDER
             }))
             .child(TextElement { input: cx.entity() })
+            .when_some(self.menu, |d, position| {
+                d.child(self.render_menu(position, cx))
+            })
     }
 }
 
