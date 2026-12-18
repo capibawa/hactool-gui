@@ -1,6 +1,6 @@
 [package]
 name = "hactool-gui"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A desktop frontend for hactool"
 repository = "https://github.com/capibawa/hactool-gui"
