@@ -42,6 +42,7 @@ fn main() {
     let mut sources = c_files(root);
     sources.retain(|p| p.file_name().unwrap() != "save.c");
     sources.push(patched_save);
+    sources.push("compat/stdout.c".into());
 
     let mut hactool = cc::Build::new();
     hactool

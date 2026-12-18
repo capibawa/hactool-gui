@@ -32,6 +32,7 @@ use gpui::{
 
 unsafe extern "C" {
     fn hactool_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+    fn hactool_unbuffer_stdout();
 }
 
 fn run_hactool(args: impl Iterator<Item = String>) -> ! {
@@ -41,6 +42,8 @@ fn run_hactool(args: impl Iterator<Item = String>) -> ! {
         .collect();
     let mut argv: Vec<*mut c_char> = args.iter().map(|a| a.as_ptr().cast_mut()).collect();
     argv.push(std::ptr::null_mut());
+    // So the log streams live and keeps errors in order with the output around them.
+    unsafe { hactool_unbuffer_stdout() };
     let code = unsafe { hactool_main(args.len() as _, argv.as_mut_ptr()) };
     // Via C exit, so hactool's stdio is flushed.
     std::process::exit(code)
