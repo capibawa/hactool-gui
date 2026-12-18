@@ -188,6 +188,8 @@ pub struct HactoolGui {
     copied: Option<SharedString>,
     compact: bool,
     status: Status,
+    /// Validity of the keyset and title key fields.
+    inputs: KeyInputs,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -198,15 +200,19 @@ impl HactoolGui {
         let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
         let titlekey = cx.new(|cx| TextInput::new(cx, "32 hex digits, for Rights ID titles", ""));
         let filter = cx.new(|cx| TextInput::new(cx, "Filter by name or extension, e.g. .nca", ""));
-        let mut subscriptions: Vec<_> = [&keys, &out, &titlekey, &filter]
-            .into_iter()
-            .map(|e| cx.observe(e, |_, _, cx| cx.notify()))
-            .collect();
-        // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
-        subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
-            window.focus(&this.focus_handle, cx)
-        }));
-        Self {
+        let subscriptions = vec![
+            cx.observe(&keys, |this, _, cx| this.check_inputs(cx)),
+            cx.observe(&titlekey, |this, _, cx| this.check_inputs(cx)),
+            cx.observe(&out, |_, _, cx| cx.notify()),
+            cx.observe(&filter, |this, _, cx| this.refilter(cx)),
+            // The keyset may have been created or moved while the window was in the background.
+            cx.observe_window_activation(window, |this, _, cx| this.check_inputs(cx)),
+            // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
+            cx.on_focus_lost(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx)
+            }),
+        ];
+        let mut this = Self {
             focus_handle: cx.focus_handle(),
             file: None,
             keys,
@@ -229,8 +235,25 @@ impl HactoolGui {
             copied: None,
             compact: false,
             status: Status::Idle,
+            inputs: KeyInputs::default(),
             _subscriptions: subscriptions,
-        }
+        };
+        this.check_inputs(cx);
+        this
+    }
+
+    fn check_inputs(&mut self, cx: &mut Context<Self>) {
+        self.inputs = KeyInputs::check(&self.keys.read(cx).text(), &self.titlekey.read(cx).text());
+        cx.notify();
+    }
+
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.visible_files = info::visible(
+            &self.summary.files,
+            &self.filter.read(cx).text(),
+            self.size_order,
+        );
+        cx.notify();
     }
 
     fn running(&self) -> bool {
@@ -322,9 +345,9 @@ impl HactoolGui {
         cx.notify();
     }
 
-    fn ticket_hint(&self, inputs: &KeyInputs, cx: &App) -> Option<(u32, SharedString)> {
+    fn ticket_hint(&self, cx: &App) -> Option<(u32, SharedString)> {
         let current = self.titlekey.read(cx).text();
-        if inputs.invalid_title_key {
+        if self.inputs.invalid_title_key {
             return Some((theme::ERR, "Enter exactly 32 hexadecimal digits".into()));
         }
         match &self.ticket {
@@ -379,12 +402,12 @@ impl HactoolGui {
         );
     }
 
-    fn can_run(&self, extract: bool, inputs: &KeyInputs, cx: &App) -> bool {
+    fn can_run(&self, extract: bool, cx: &App) -> bool {
         let Some(format) = self.format() else {
             return false;
         };
         !self.running()
-            && inputs.allows(format, extract)
+            && self.inputs.allows(format, extract)
             && (!extract || !self.out.read(cx).text().is_empty())
     }
 
@@ -393,12 +416,13 @@ impl HactoolGui {
     }
 
     fn start(&mut self, extract: bool, destination: Destination, cx: &mut Context<Self>) {
-        let keys = self.keys.read(cx).text();
-        let titlekey = self.titlekey.read(cx).text();
-        let inputs = KeyInputs::check(&keys, &titlekey);
-        if !self.can_run(extract, &inputs, cx) {
+        // Fresh, in case the keyset changed on disk since the last check.
+        self.check_inputs(cx);
+        if !self.can_run(extract, cx) {
             return;
         }
+        let keys = self.keys.read(cx).text();
+        let titlekey = self.titlekey.read(cx).text();
         let (Some(file), Some(intype)) = (
             self.file.as_ref().map(|f| f.path.clone()),
             self.resolved_type(),
@@ -438,7 +462,7 @@ impl HactoolGui {
         config::save_keys(&keys);
         self.reset_results(cx);
 
-        let key_path = (!keys.is_empty() && !inputs.missing_keyset)
+        let key_path = (!keys.is_empty() && !self.inputs.missing_keyset)
             .then(|| std::path::absolute(&keys).unwrap_or_else(|_| PathBuf::from(&keys)));
         let args = build_args(&Request {
             file: &file,
@@ -448,7 +472,7 @@ impl HactoolGui {
                 .unwrap_or_default(),
             out: out.as_deref(),
             intype,
-            titlekey: if inputs.invalid_title_key {
+            titlekey: if self.inputs.invalid_title_key {
                 ""
             } else {
                 &titlekey
@@ -521,6 +545,7 @@ impl HactoolGui {
                     .filter(|line| line.kind == LineKind::Out)
                     .map(|line| line.text.as_ref()),
             );
+            self.refilter(cx);
             if !self.summary.is_empty() && matches!(outcome, Outcome::Ok) {
                 self.view = View::Summary;
             }
@@ -565,7 +590,7 @@ impl HactoolGui {
         self.size_order = SizeOrder::Listed;
         self.copied = None;
         self.filter.update(cx, |i, cx| i.set_text("", cx));
-        cx.notify();
+        self.refilter(cx);
     }
 
     fn stop(&mut self) {
@@ -651,7 +676,7 @@ impl HactoolGui {
         }
     }
 
-    fn options_summary(&self, inputs: &KeyInputs, cx: &App) -> String {
+    fn options_summary(&self, cx: &App) -> String {
         let detected = self.file.as_ref().map(|f| f.detected);
         let mut parts = vec![match self.intype {
             0 => "type: auto".to_string(),
@@ -664,7 +689,7 @@ impl HactoolGui {
             (self.flags.dev, "dev keys"),
             (self.flags.listromfs, "list romfs"),
             (
-                !inputs.invalid_title_key && !self.titlekey.read(cx).text().is_empty(),
+                !self.inputs.invalid_title_key && !self.titlekey.read(cx).text().is_empty(),
                 "title key",
             ),
         ];
@@ -674,7 +699,7 @@ impl HactoolGui {
                 .filter(|(on, _)| *on)
                 .map(|(_, name)| name.to_string()),
         );
-        if inputs.invalid_title_key {
+        if self.inputs.invalid_title_key {
             parts.push("invalid title key".into());
         }
         parts.join(" · ")
@@ -809,7 +834,7 @@ impl HactoolGui {
             })
     }
 
-    fn render_toolbar(&self, inputs: &KeyInputs, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let options_toggle = focusable(div().id("options-toggle"))
             .flex()
             .items_center()
@@ -838,7 +863,7 @@ impl HactoolGui {
                     .map(ui::single_line)
                     .text_size(px(12.))
                     .text_color(rgb(theme::MUTED))
-                    .child(self.options_summary(inputs, cx)),
+                    .child(self.options_summary(cx)),
             );
 
         let actions = if self.running() {
@@ -855,7 +880,7 @@ impl HactoolGui {
                         "inspect",
                         "Inspect",
                         ButtonStyle::Secondary,
-                        self.can_run(false, inputs, cx),
+                        self.can_run(false, cx),
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(false, cx))),
                 )
@@ -864,7 +889,7 @@ impl HactoolGui {
                         "extract",
                         "Extract",
                         ButtonStyle::Primary,
-                        self.can_run(true, inputs, cx),
+                        self.can_run(true, cx),
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(true, cx))),
                 )
@@ -879,7 +904,7 @@ impl HactoolGui {
             .child(actions)
     }
 
-    fn render_options(&self, inputs: &KeyInputs, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let detected = self.file.as_ref().map(|f| f.detected);
         let types = TYPES.iter().enumerate().map(|(i, t)| {
             chip(("type", i), t, self.intype == i)
@@ -936,16 +961,16 @@ impl HactoolGui {
             .child(self.render_field_row(
                 "Title key",
                 &self.titlekey,
-                self.ticket_hint(inputs, cx),
+                self.ticket_hint(cx),
                 |this, cx| this.pick_path(false, |this, path, cx| this.use_ticket(&path, cx), cx),
                 cx,
             ))
     }
 
-    fn keys_hint(&self, keys: &str, inputs: &KeyInputs) -> Option<(u32, SharedString)> {
+    fn keys_hint(&self, keys: &str) -> Option<(u32, SharedString)> {
         let format = self.format();
         let keyless = format.filter(|f| inspects_without_keys(f));
-        if inputs.missing_keyset {
+        if self.inputs.missing_keyset {
             let text = match (format, keyless) {
                 (_, Some(f)) => format!(
                     "Keyset file not found · Extract is blocked, but {} can be inspected without keys",
@@ -1210,7 +1235,7 @@ impl HactoolGui {
         .child(sort_label)
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.size_order = this.size_order.next();
-            cx.notify();
+            this.refilter(cx);
         }));
 
         let filter = div()
@@ -1588,14 +1613,7 @@ impl Render for HactoolGui {
         if self.log_scroll.0.borrow().deferred_scroll_to_item.is_some() {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
-        let keys = self.keys.read(cx).text();
-        let inputs = KeyInputs::check(&keys, &self.titlekey.read(cx).text());
-        let keys_hint = self.keys_hint(&keys, &inputs);
-        self.visible_files = info::visible(
-            &self.summary.files,
-            &self.filter.read(cx).text(),
-            self.size_order,
-        );
+        let keys_hint = self.keys_hint(&self.keys.read(cx).text());
         let out_text = self.out.read(cx).text();
         let occupied = self
             .occupied
@@ -1667,10 +1685,8 @@ impl Render for HactoolGui {
                         |this, cx| this.browse_into(this.keys.clone(), false, cx),
                         cx,
                     ))
-                    .child(self.render_toolbar(&inputs, cx))
-                    .when(self.show_options, |d| {
-                        d.child(self.render_options(&inputs, cx))
-                    })
+                    .child(self.render_toolbar(cx))
+                    .when(self.show_options, |d| d.child(self.render_options(cx)))
                     .child(self.render_results(cx)),
             )
             .child(self.render_status(cx))

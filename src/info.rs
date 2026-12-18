@@ -101,16 +101,12 @@ pub fn summarize<'a>(lines: impl Iterator<Item = &'a str>) -> Summary {
     summary
 }
 
-/// Case-insensitive name or extension match; `*.nca` and `.nca` both work.
-pub fn matches(path: &str, query: &str) -> bool {
-    let query = query.trim().trim_start_matches('*').to_lowercase();
-    query.is_empty() || path.to_lowercase().contains(&query)
-}
-
-/// Indices of `files` matching `query`, in display order.
+/// Indices of `files` matching `query`, in display order. The match is a case-insensitive
+/// substring, so `*.nca` and `.nca` both work.
 pub fn visible(files: &[FileEntry], query: &str, order: SizeOrder) -> Vec<usize> {
+    let query = query.trim().trim_start_matches('*').to_lowercase();
     let mut indices: Vec<usize> = (0..files.len())
-        .filter(|&i| matches(&files[i].path, query))
+        .filter(|&i| query.is_empty() || files[i].path.to_lowercase().contains(&query))
         .collect();
     match order {
         SizeOrder::Listed => {}

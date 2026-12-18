@@ -1,5 +1,6 @@
 use std::path::Path;
 
+#[derive(Default)]
 pub struct KeyInputs {
     pub missing_keyset: bool,
     pub invalid_title_key: bool,
