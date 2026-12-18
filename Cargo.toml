@@ -10,9 +10,13 @@ keywords = ["hactool", "switch", "gui", "gpui"]
 categories = ["gui"]
 
 [dependencies]
+aes = "0.9"
+cmac = "0.8"
+ctr = "0.10"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 unicode-segmentation = "1.13.3"
+xts-mode = "0.6"
 
 # Avoids needing Xcode's Metal toolchain to build.
 [target.'cfg(target_os = "macos")'.dependencies]

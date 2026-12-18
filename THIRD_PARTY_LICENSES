@@ -96,6 +96,7 @@ cc 1.13.0                           MIT OR Apache-2.0
 cfg-if 1.0.5                        MIT OR Apache-2.0
 cfg_aliases 0.2.2                   MIT
 cipher 0.5.2                        MIT OR Apache-2.0
+cmac 0.8.0                          MIT OR Apache-2.0
 cmov 0.5.4                          Apache-2.0 OR MIT
 codespan-reporting 0.13.1           Apache-2.0
 color_quant 1.1.0                   MIT
@@ -119,8 +120,10 @@ crossbeam-utils 0.8.23              MIT OR Apache-2.0
 crunchy 0.2.4                       MIT
 crypto-common 0.2.2                 MIT OR Apache-2.0
 ctor 1.0.14                         Apache-2.0 OR MIT
+ctr 0.10.1                          MIT OR Apache-2.0
 ctutils 0.4.9                       Apache-2.0 OR MIT
 data-url 0.3.2                      MIT OR Apache-2.0
+dbl 0.5.0                           MIT OR Apache-2.0
 deranged 0.5.9                      MIT OR Apache-2.0
 derive_more 2.1.1                   MIT
 derive_more-impl 2.1.1              MIT
@@ -583,6 +586,7 @@ x11 2.21.0                          MIT
 xcb 1.7.1                           MIT
 xml-rs 0.8.29                       MIT
 xmlwriter 0.1.0                     MIT
+xts-mode 0.6.0                      MIT
 y4m 0.8.0                           MIT
 yazi 0.2.2                          Apache-2.0 OR MIT
 yeslogic-fontconfig-sys 6.0.2       MIT

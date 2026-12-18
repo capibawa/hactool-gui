@@ -67,9 +67,13 @@ fn main() {
     ];
 
     let mut sources = c_files(root);
-    sources.retain(|p| !patched.iter().any(|q| q.file_name() == p.file_name()));
+    // aes.c is replaced by src/crypto.rs, which uses hardware AES on every platform.
+    sources.retain(|p| {
+        p.file_name().unwrap() != "aes.c" && !patched.iter().any(|q| q.file_name() == p.file_name())
+    });
     sources.extend(patched);
     sources.push("compat/io.c".into());
+    sources.push("compat/aes.c".into());
 
     let mut hactool = cc::Build::new();
     hactool
