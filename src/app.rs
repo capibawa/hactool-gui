@@ -107,6 +107,8 @@ struct ActiveJob {
     job: Job,
     start: Instant,
     out: Option<PathBuf>,
+    /// Whether this run created `out`.
+    created_out: bool,
     stopping: bool,
 }
 
@@ -495,6 +497,7 @@ impl HactoolGui {
             return;
         };
         let mut out = None;
+        let mut created_out = false;
         if extract {
             let requested = PathBuf::from(self.out.read(cx).text());
             if !matches!(destination, Destination::Check)
@@ -503,7 +506,10 @@ impl HactoolGui {
                 return;
             }
             match output::prepare(&requested, destination) {
-                Ok(Some(path)) => out = Some(path),
+                Ok(Some(prepared)) => {
+                    out = Some(prepared.path);
+                    created_out = prepared.created;
+                }
                 Ok(None) => {
                     self.occupied = Some(Occupied {
                         sibling: output::next_sibling(&requested),
@@ -559,6 +565,7 @@ impl HactoolGui {
             job,
             start: Instant::now(),
             out,
+            created_out,
             stopping: false,
         });
 
@@ -624,11 +631,28 @@ impl HactoolGui {
                 self.view = View::Summary;
             }
         }
+        let has_output = active.out.as_deref().is_some_and(output::has_files);
+        let mut out = active.out;
+        // Don't leave behind an empty folder that this run made.
+        if !matches!(outcome, Outcome::Ok)
+            && !has_output
+            && active.created_out
+            && let Some(dir) = &out
+        {
+            match std::fs::remove_dir(dir) {
+                Ok(()) => out = None,
+                Err(e) => self.push(
+                    LineKind::Warn,
+                    format!("Couldn't remove the empty folder {}: {e}", dir.display()),
+                    cx,
+                ),
+            }
+        }
         self.status = Status::Finished {
             elapsed: active.start.elapsed(),
             outcome,
-            has_output: active.out.as_deref().is_some_and(output::has_files),
-            out: active.out,
+            has_output,
+            out,
             first_error: first_error(&self.log),
         };
         false

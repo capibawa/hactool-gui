@@ -32,22 +32,34 @@ pub fn has_files(path: &Path) -> bool {
     fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
 }
 
-pub fn prepare(path: &Path, choice: Destination) -> io::Result<Option<PathBuf>> {
+pub struct Prepared {
+    pub path: PathBuf,
+    /// Whether this call created the folder, so it's ours to remove if left empty.
+    pub created: bool,
+}
+
+pub fn prepare(path: &Path, choice: Destination) -> io::Result<Option<Prepared>> {
     if matches!(choice, Destination::Sibling) {
         for candidate in siblings(path)? {
             match fs::create_dir(&candidate) {
-                Ok(()) => return Ok(Some(candidate)),
+                Ok(()) => {
+                    return Ok(Some(Prepared {
+                        path: candidate,
+                        created: true,
+                    }));
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
         }
     }
     let path = std::path::absolute(path)?;
+    let created = !path.exists();
     fs::create_dir_all(&path)?;
     if matches!(choice, Destination::Check) && fs::read_dir(&path)?.next().transpose()?.is_some() {
         return Ok(None);
     }
-    Ok(Some(path))
+    Ok(Some(Prepared { path, created }))
 }
 
 #[cfg(test)]
@@ -59,18 +71,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hactool-output-{}", std::process::id()));
         fs::create_dir(&root)?;
         let path = root.join("game_out");
-        assert_eq!(prepare(&path, Destination::Check)?, Some(path.clone()));
+        let prepared = |choice| prepare(&path, choice).map(|p| p.map(|p| (p.path, p.created)));
+        assert_eq!(prepared(Destination::Check)?, Some((path.clone(), true)));
         assert!(!has_files(&path));
+        assert_eq!(prepared(Destination::Check)?, Some((path.clone(), false)));
         fs::write(path.join("old"), b"keep")?;
         assert!(has_files(&path));
-        assert_eq!(prepare(&path, Destination::Check)?, None);
+        assert_eq!(prepared(Destination::Check)?, None);
         fs::create_dir(root.join("game_out_2"))?;
         assert_eq!(next_sibling(&path), Some(root.join("game_out_3")));
         assert_eq!(
-            prepare(&path, Destination::Sibling)?,
-            Some(root.join("game_out_3"))
+            prepared(Destination::Sibling)?,
+            Some((root.join("game_out_3"), true))
         );
-        assert_eq!(prepare(&path, Destination::Reuse)?, Some(path.clone()));
+        assert_eq!(prepared(Destination::Reuse)?, Some((path.clone(), false)));
         assert_eq!(fs::read(path.join("old"))?, b"keep");
         fs::remove_dir_all(root)
     }
