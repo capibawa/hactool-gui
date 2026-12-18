@@ -217,7 +217,10 @@ pub struct HactoolGui {
 
 impl HactoolGui {
     pub fn new(window: &mut Window, initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let keys = config::load_keys();
+        let (keys, settings_error) = match config::saved_keys() {
+            Ok(saved) => (saved.unwrap_or_else(config::default_keys), None),
+            Err(e) => (config::default_keys(), Some(e)),
+        };
         let keys = cx.new(|cx| TextInput::new(cx, "path to prod.keys", keys));
         let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
         let titlekey = cx.new(|cx| TextInput::new(cx, "32 hex digits, for Rights ID titles", ""));
@@ -272,6 +275,9 @@ impl HactoolGui {
             _subscriptions: subscriptions,
         };
         this.check_inputs(cx);
+        if let Some(e) = settings_error {
+            this.show_notice(format!("Couldn't read saved settings: {e}"), cx);
+        }
         if let Some(path) = initial {
             this.open_path(&path, cx);
         }
@@ -448,11 +454,17 @@ impl HactoolGui {
             prompt: None,
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(mut paths))) = rx.await
-                && let Some(path) = paths.pop()
-            {
-                let _ = this.update(cx, |this, cx| on_pick(this, path, cx));
-            }
+            let picked = rx.await;
+            let _ = this.update(cx, |this, cx| match picked {
+                Ok(Ok(Some(mut paths))) => {
+                    if let Some(path) = paths.pop() {
+                        on_pick(this, path, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => this.show_notice(format!("Couldn't open the file dialog: {e}"), cx),
+                Err(_) => this.show_notice("The file dialog closed unexpectedly", cx),
+            });
         })
         .detach();
     }
@@ -531,7 +543,9 @@ impl HactoolGui {
             }
         }
         self.occupied = None;
-        config::save_keys(&keys);
+        if let Err(e) = config::save_keys(&keys) {
+            self.show_notice(format!("Couldn't save the keyset path: {e}"), cx);
+        }
         self.reset_results(cx);
 
         let key_path = (!keys.is_empty() && !self.inputs.missing_keyset)
@@ -617,7 +631,14 @@ impl HactoolGui {
             Ok(s) if s.success() && errors == 0 => Outcome::Ok,
             Ok(s) if s.success() => Outcome::Errors(errors),
             Ok(s) => Outcome::Failed(s.code()),
-            Err(_) => Outcome::Failed(None),
+            Err(e) => {
+                self.push(
+                    LineKind::Err,
+                    format!("Couldn't get hactool's exit status: {e}"),
+                    cx,
+                );
+                Outcome::Failed(None)
+            }
         };
         if active.out.is_none() && matches!(outcome, Outcome::Ok | Outcome::Errors(_)) {
             self.summary = info::summarize(
@@ -697,10 +718,14 @@ impl HactoolGui {
         self.clear_log_filter(cx);
     }
 
-    fn stop(&mut self) {
-        if let Status::Running(active) = &mut self.status {
-            active.stopping = true;
-            active.job.kill();
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let Status::Running(active) = &mut self.status else {
+            return;
+        };
+        active.stopping = true;
+        if let Err(e) = active.job.kill() {
+            active.stopping = false;
+            self.push(LineKind::Err, format!("Couldn't stop hactool: {e}"), cx);
         }
     }
 
@@ -1012,7 +1037,7 @@ impl HactoolGui {
         let actions = if self.running() {
             div().child(
                 button("stop", "Stop", ButtonStyle::Secondary, true)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.stop())),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx))),
             )
         } else {
             div()
@@ -1910,7 +1935,7 @@ impl Render for HactoolGui {
             .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.browse_file(cx)))
             .on_action(cx.listener(|this, _: &RunInspect, _, cx| this.run(false, cx)))
             .on_action(cx.listener(|this, _: &RunExtract, _, cx| this.run(true, cx)))
-            .on_action(cx.listener(|this, _: &Stop, _, _| this.stop()))
+            .on_action(cx.listener(|this, _: &Stop, _, cx| this.stop(cx)))
             .on_action(cx.listener(|this, _: &ClearLog, _, cx| this.clear_log(cx)))
             .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
             .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {

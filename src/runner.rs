@@ -241,14 +241,15 @@ impl Job {
         Some(self.child.wait())
     }
 
-    pub fn kill(&mut self) {
-        let _ = self.child.kill();
+    pub fn kill(&mut self) -> io::Result<()> {
+        self.child.kill()
     }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.kill();
+        // Nowhere to report a failure; the child exits with the app anyway.
+        let _ = self.kill();
     }
 }
 
@@ -279,7 +280,19 @@ fn pump(
     std::thread::spawn(move || {
         let mut reader = BufReader::new(r);
         let mut buf = Vec::new();
-        while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+        loop {
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) => {
+                    let text = format!("Couldn't read hactool's output: {e}");
+                    lines
+                        .lock()
+                        .unwrap()
+                        .push(LogLine::new(LineKind::Err, text));
+                    break;
+                }
+            }
             let text = diagnostic(String::from_utf8_lossy(&buf).trim_end()).to_string();
             buf.clear();
             // hactool warns about ~/.switch/prod.keys even when --keyset was given.

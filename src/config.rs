@@ -1,3 +1,4 @@
+use std::io;
 use std::path::PathBuf;
 
 fn env_path(var: &str) -> Option<PathBuf> {
@@ -21,29 +22,40 @@ fn config_file() -> Option<PathBuf> {
     dir.map(|d| d.join("hactool-gui").join("config.txt"))
 }
 
-/// Saved keyset path, else `~/.switch/prod.keys` if present.
-pub fn load_keys() -> String {
-    let saved = config_file()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|text| {
-            text.lines()
-                .find_map(|l| l.strip_prefix("keys="))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        });
-    saved
-        .or_else(|| {
-            home_dir()
-                .map(|h| h.join(".switch").join("prod.keys"))
-                .filter(|p| p.is_file())
-                .map(|p| p.display().to_string())
-        })
+/// The saved keyset path, if one was saved.
+pub fn saved_keys() -> io::Result<Option<String>> {
+    let Some(path) = config_file() else {
+        return Ok(None);
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(text
+        .lines()
+        .find_map(|l| l.strip_prefix("keys="))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string))
+}
+
+/// `~/.switch/prod.keys` if present, as hactool itself looks there.
+pub fn default_keys() -> String {
+    home_dir()
+        .map(|h| h.join(".switch").join("prod.keys"))
+        .filter(|p| p.is_file())
+        .map(|p| p.display().to_string())
         .unwrap_or_default()
 }
 
-pub fn save_keys(keys: &str) {
-    if let Some(path) = config_file() {
-        let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let _ = std::fs::write(path, format!("keys={keys}\n"));
+pub fn save_keys(keys: &str) -> io::Result<()> {
+    let Some(path) = config_file() else {
+        return Err(io::Error::other(
+            "no settings folder (APPDATA or HOME isn't set)",
+        ));
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
     }
+    std::fs::write(path, format!("keys={keys}\n"))
 }
