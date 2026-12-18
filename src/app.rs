@@ -1211,6 +1211,9 @@ impl HactoolGui {
                 self.visible_files.len(),
                 self.summary.files.len()
             ),
+            View::Summary if self.summary.files_unlisted() => {
+                "hactool doesn't list files for archives this large; extract to see them".into()
+            }
             View::Summary => String::new(),
             View::Log if self.visible_log.is_some() => {
                 format!("{} of {} lines", self.log_rows(), self.log.len())

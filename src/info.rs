@@ -19,6 +19,19 @@ impl Summary {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty() && self.files.is_empty()
     }
+
+    /// Whether hactool counted files without listing them, as it does for large archives.
+    pub fn files_unlisted(&self) -> bool {
+        self.files.is_empty()
+            && self.rows.iter().any(|r| {
+                let count = match r.value.strip_suffix(" files") {
+                    Some(count) => count,
+                    None if r.label == "Number of files" => &r.value,
+                    None => return false,
+                };
+                count.parse::<u64>().is_ok_and(|n| n > 0)
+            })
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -139,6 +152,12 @@ mod tests {
         assert_eq!(summary.files[0].path, "secure:/a file.nca");
         assert_eq!(summary.files[0].size, 32);
         assert_eq!(summary.files[0].verification, Some("GOOD"));
+        assert!(!summary.files_unlisted());
+
+        let large = summarize(["Title ID: 0100000000001000", "Number of files: 242"].into_iter());
+        assert!(large.files_unlisted());
+        let empty = summarize(["Title ID: 0100000000001000", "Number of files: 0"].into_iter());
+        assert!(!empty.files_unlisted());
     }
 
     #[test]
