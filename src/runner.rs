@@ -13,19 +13,63 @@ pub const TYPES: &[&str] = &[
     "nax0", "save", "keygen",
 ];
 
-pub fn guess_type(path: &Path) -> usize {
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let name = match ext.as_str() {
+/// Signatures at fixed offsets. NCA and package2 headers are encrypted, so they have none.
+const MAGICS: &[(usize, &[u8], &str)] = &[
+    (0, b"PFS0", "pfs0"),
+    (0, b"HFS0", "hfs0"),
+    (0, b"META", "npdm"),
+    (0, b"KIP1", "kip1"),
+    (0, b"INI1", "ini1"),
+    (0, b"NSO0", "nso0"),
+    // RomFS starts with its header size.
+    (0, &[0x50, 0, 0, 0, 0, 0, 0, 0], "romfs"),
+    (0x20, b"NAX0", "nax0"),
+    (0x100, b"HEAD", "xci"),
+    (0x100, b"DISF", "save"),
+];
+
+fn type_index(name: &str) -> usize {
+    TYPES.iter().position(|t| *t == name).unwrap_or(0)
+}
+
+/// By extension, then by well-known dump name, then by magic bytes; 0 if unknown.
+pub fn detect_type(path: &Path) -> usize {
+    let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    let ext = path.extension().map(lower).unwrap_or_default();
+    let by_ext = type_index(match ext.as_str() {
         "nsp" => "pfs0",
         "kip" => "kip1",
         "nso" => "nso0",
         "ini" => "ini1",
         e => e,
+    });
+    if by_ext != 0 {
+        return by_ext;
+    }
+    let by_name = match path.file_stem().map(lower).as_deref() {
+        Some("package1") => "pk11",
+        Some("package2") => "pk21",
+        Some("boot0") => "keygen",
+        _ => "",
     };
-    TYPES.iter().position(|t| *t == name).unwrap_or(0)
+    if !by_name.is_empty() {
+        return type_index(by_name);
+    }
+    // Unreadable files stay unknown; running them reports the real error.
+    sniff(path).map_or(0, type_index)
+}
+
+fn sniff(path: &Path) -> Option<&'static str> {
+    let mut head = Vec::with_capacity(0x104);
+    std::fs::File::open(path)
+        .ok()?
+        .take(0x104)
+        .read_to_end(&mut head)
+        .ok()?;
+    MAGICS
+        .iter()
+        .find(|(offset, magic, _)| head.get(*offset..offset + magic.len()) == Some(*magic))
+        .map(|(_, _, name)| *name)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,6 +97,7 @@ pub struct Request<'a> {
     pub file: &'a Path,
     pub keys: &'a str,
     pub out: Option<&'a Path>,
+    /// Index into `TYPES`, already resolved from auto.
     pub intype: usize,
     pub titlekey: &'a str,
     pub flags: Flags,
@@ -87,11 +132,7 @@ pub fn build_args(req: &Request) -> Vec<String> {
             .file_stem()
             .map_or("out".into(), |s| s.to_string_lossy());
         let opt = |name: &str, path: PathBuf| format!("--{name}={}", path.display());
-        let ty = match req.intype {
-            0 => guess_type(req.file),
-            t => t,
-        };
-        match TYPES[ty] {
+        match TYPES[req.intype] {
             "nca" => {
                 args.push(opt("exefsdir", out.join("exefs")));
                 args.push(opt("romfsdir", out.join("romfs")));
@@ -266,5 +307,29 @@ mod tests {
         assert!(!display.contains(key));
         let warning = format!("[WARN]: Invalid title.keys content: dummy, (value {key})");
         assert!(!diagnostic(&warning).contains(key));
+    }
+
+    #[test]
+    fn detects_types_by_extension_name_and_magic() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("hactool-detect-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let detect = |name: &str, data: &[u8]| -> io::Result<&str> {
+            let path = dir.join(name);
+            std::fs::write(&path, data)?;
+            Ok(TYPES[detect_type(&path)])
+        };
+        let mut xci = vec![0; 0x200];
+        xci[0x100..0x104].copy_from_slice(b"HEAD");
+        assert_eq!(detect("game.NSP", b"")?, "pfs0");
+        assert_eq!(detect("main.nso", b"")?, "nso0");
+        assert_eq!(detect("package2", b"")?, "pk21");
+        assert_eq!(detect("main", b"NSO0....")?, "nso0");
+        assert_eq!(detect("cart.bin", &xci)?, "xci");
+        assert_eq!(
+            detect("romfs.bin", &[0x50, 0, 0, 0, 0, 0, 0, 0, 1])?,
+            "romfs"
+        );
+        assert_eq!(detect("unknown", b"junk")?, "auto");
+        std::fs::remove_dir_all(dir)
     }
 }

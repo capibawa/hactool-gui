@@ -13,8 +13,8 @@ use crate::info::{self, SizeOrder, Summary};
 use crate::input::TextInput;
 use crate::output::{self, Destination};
 use crate::runner::{
-    Flags, Job, LineKind, LogLine, Request, TYPES, build_args, display_command, first_error,
-    guess_type,
+    Flags, Job, LineKind, LogLine, Request, TYPES, build_args, detect_type, display_command,
+    first_error,
 };
 use crate::theme;
 use crate::ticket::{self, TitleKey};
@@ -69,6 +69,8 @@ struct SelectedFile {
     dir: SharedString,
     ext: SharedString,
     size: SharedString,
+    /// Index into `TYPES`; 0 if unknown.
+    detected: usize,
 }
 
 impl SelectedFile {
@@ -87,6 +89,7 @@ impl SelectedFile {
                 .map(|m| human_size(m.len()))
                 .unwrap_or_default()
                 .into(),
+            detected: detect_type(path),
         }
     }
 }
@@ -234,23 +237,26 @@ impl HactoolGui {
         matches!(self.status, Status::Running(_))
     }
 
-    /// The chosen type, or the detected one when set to auto.
-    fn format(&self) -> Option<&'static str> {
+    /// The chosen type index, or the detected one when set to auto.
+    fn resolved_type(&self) -> Option<usize> {
         let file = self.file.as_ref()?;
-        Some(
-            TYPES[match self.intype {
-                0 => guess_type(&file.path),
-                t => t,
-            }],
-        )
+        Some(match self.intype {
+            0 => file.detected,
+            t => t,
+        })
+    }
+
+    fn format(&self) -> Option<&'static str> {
+        self.resolved_type().map(|t| TYPES[t])
     }
 
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.occupied = None;
         let absolute = std::path::absolute(path);
         let path = absolute.as_deref().unwrap_or(path);
-        self.file = Some(SelectedFile::new(path));
-        self.intype = guess_type(path);
+        let file = SelectedFile::new(path);
+        self.intype = file.detected;
+        self.file = Some(file);
 
         let current_out = self.out.read(cx).text();
         if (current_out.is_empty() || Some(&current_out) == self.auto_out.as_ref())
@@ -393,7 +399,10 @@ impl HactoolGui {
         if !self.can_run(extract, &inputs, cx) {
             return;
         }
-        let Some(file) = self.file.as_ref().map(|f| f.path.clone()) else {
+        let (Some(file), Some(intype)) = (
+            self.file.as_ref().map(|f| f.path.clone()),
+            self.resolved_type(),
+        ) else {
             return;
         };
         let mut out = None;
@@ -438,7 +447,7 @@ impl HactoolGui {
                 .map(|p| p.to_string_lossy())
                 .unwrap_or_default(),
             out: out.as_deref(),
-            intype: self.intype,
+            intype,
             titlekey: if inputs.invalid_title_key {
                 ""
             } else {
@@ -643,7 +652,7 @@ impl HactoolGui {
     }
 
     fn options_summary(&self, inputs: &KeyInputs, cx: &App) -> String {
-        let detected = self.file.as_ref().map(|f| guess_type(&f.path));
+        let detected = self.file.as_ref().map(|f| f.detected);
         let mut parts = vec![match self.intype {
             0 => "type: auto".to_string(),
             t if detected == Some(t) => format!("type: {} (detected)", TYPES[t]),
@@ -871,7 +880,7 @@ impl HactoolGui {
     }
 
     fn render_options(&self, inputs: &KeyInputs, cx: &mut Context<Self>) -> impl IntoElement {
-        let detected = self.file.as_ref().map(|f| guess_type(&f.path));
+        let detected = self.file.as_ref().map(|f| f.detected);
         let types = TYPES.iter().enumerate().map(|(i, t)| {
             chip(("type", i), t, self.intype == i)
                 .when(detected == Some(i) && i != 0 && self.intype != i, |c| {
