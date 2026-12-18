@@ -244,14 +244,21 @@ pub struct HactoolGui {
     status: Status,
     /// Validity of the keyset and title key fields.
     inputs: KeyInputs,
+    /// The keyset path in the settings file, so only a change is written; `None` when that
+    /// file couldn't be read or written, so it's left alone.
+    saved_keys: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl HactoolGui {
     pub fn new(window: &mut Window, initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let (keys, settings_error) = match config::saved_keys() {
-            Ok(saved) => (saved.unwrap_or_else(config::default_keys), None),
-            Err(e) => (config::default_keys(), Some(e)),
+        let (saved_keys, settings_error) = match config::saved_keys() {
+            Ok(saved) => (Some(saved.unwrap_or_default()), None),
+            Err(e) => (None, Some(e)),
+        };
+        let keys = match saved_keys.as_deref() {
+            Some(saved) if !saved.is_empty() => saved.to_string(),
+            _ => config::default_keys(),
         };
         let keys = cx.new(|cx| TextInput::new(cx, "Path to prod.keys", keys));
         let out = cx.new(|cx| TextInput::new(cx, "Folder to extract to", ""));
@@ -259,7 +266,7 @@ impl HactoolGui {
         let filter = cx.new(|cx| TextInput::new(cx, "Filter by name or extension, e.g. .nca", ""));
         let log_filter = cx.new(|cx| TextInput::new(cx, "Filter lines", ""));
         let subscriptions = vec![
-            cx.observe(&keys, |this, _, cx| this.check_inputs(cx)),
+            cx.observe(&keys, |this, _, cx| this.keys_changed(cx)),
             cx.observe(&titlekey, |this, _, cx| this.check_inputs(cx)),
             cx.observe(&out, |_, _, cx| cx.notify()),
             cx.observe(&filter, |this, _, cx| this.refilter(cx)),
@@ -305,6 +312,7 @@ impl HactoolGui {
             window_title: "hactool".into(),
             status: Status::Idle,
             inputs: KeyInputs::default(),
+            saved_keys,
             _subscriptions: subscriptions,
         };
         this.check_inputs(cx);
@@ -320,6 +328,25 @@ impl HactoolGui {
     fn check_inputs(&mut self, cx: &mut Context<Self>) {
         self.inputs = KeyInputs::check(&self.keys.read(cx).text(), &self.titlekey.read(cx).text());
         cx.notify();
+    }
+
+    /// Remembers the keyset once it names a file, or is cleared; a half-typed path isn't.
+    fn keys_changed(&mut self, cx: &mut Context<Self>) {
+        self.check_inputs(cx);
+        let keys = self.keys.read(cx).text();
+        let Some(saved) = &self.saved_keys else {
+            return;
+        };
+        if keys == *saved || self.inputs.missing_keyset {
+            return;
+        }
+        match config::save_keys(&keys) {
+            Ok(()) => self.saved_keys = Some(keys),
+            Err(e) => {
+                self.saved_keys = None;
+                self.show_error(format!("Couldn't save the keyset path: {e}"), cx);
+            }
+        }
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
@@ -618,9 +645,6 @@ impl HactoolGui {
             }
         }
         self.occupied = None;
-        if let Err(e) = config::save_keys(&keys) {
-            self.show_error(format!("Couldn't save the keyset path: {e}"), cx);
-        }
         self.reset_results(cx);
 
         let key_path = (!keys.is_empty() && !self.inputs.missing_keyset)
