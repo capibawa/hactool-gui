@@ -45,6 +45,9 @@ actions!(
 /// Window height below which the layout tightens.
 const COMPACT_HEIGHT: f32 = 560.;
 
+/// Shown after one Esc during an extraction; a second Esc while it shows stops.
+const CONFIRM_STOP: &str = "Press Esc again to stop extracting. Files written so far are kept.";
+
 // File table columns, shared by the header and the rows.
 const SIZE_COL_W: f32 = 84.;
 const HASH_COL_W: f32 = 44.;
@@ -624,6 +627,7 @@ impl HactoolGui {
         cx.notify();
 
         let Some(result) = finished else { return true };
+        self.dismiss_notice(CONFIRM_STOP);
         let Status::Running(active) = std::mem::replace(&mut self.status, Status::Idle) else {
             unreachable!()
         };
@@ -725,7 +729,24 @@ impl HactoolGui {
         self.clear_log_filter(cx);
     }
 
+    /// Esc stops at once, except an extraction, which asks for a second press first.
+    fn stop_from_keyboard(&mut self, cx: &mut Context<Self>) {
+        let Status::Running(active) = &self.status else {
+            return;
+        };
+        let confirmed = self
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.text.as_ref() == CONFIRM_STOP);
+        if active.out.is_some() && !active.stopping && !confirmed {
+            self.show_notice(CONFIRM_STOP, cx);
+        } else {
+            self.stop(cx);
+        }
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_notice(CONFIRM_STOP);
         let Status::Running(active) = &mut self.status else {
             return;
         };
@@ -864,6 +885,16 @@ impl HactoolGui {
         cx.notify();
     }
 
+    fn dismiss_notice(&mut self, text: &str) {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.text.as_ref() == text)
+        {
+            self.notice = None;
+        }
+    }
+
     fn clear_filter(&mut self, cx: &mut Context<Self>) {
         self.filter.update(cx, |i, cx| i.set_text("", cx));
     }
@@ -904,7 +935,7 @@ impl Render for HactoolGui {
             .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.browse_file(cx)))
             .on_action(cx.listener(|this, _: &RunInspect, _, cx| this.run(false, cx)))
             .on_action(cx.listener(|this, _: &RunExtract, _, cx| this.run(true, cx)))
-            .on_action(cx.listener(|this, _: &Stop, _, cx| this.stop(cx)))
+            .on_action(cx.listener(|this, _: &Stop, _, cx| this.stop_from_keyboard(cx)))
             .on_action(cx.listener(|this, _: &ClearLog, _, cx| this.clear_log(cx)))
             .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
             .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {

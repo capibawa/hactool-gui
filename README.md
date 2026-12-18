@@ -38,7 +38,7 @@ Some NCAs need a title key. If a ticket (`.tik`) sits next to the NCA, its key i
 | Ctrl+V | Paste a file path |
 | Ctrl+I | Inspect |
 | Ctrl+E or Ctrl+Enter | Extract |
-| Esc | Stop |
+| Esc | Stop (press twice during an extraction); in a text field, leave it |
 | Ctrl+F | Filter the file list |
 | Ctrl+L | Clear the log |
 | Tab / Shift+Tab | Next / previous field |

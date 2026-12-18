@@ -38,6 +38,7 @@ actions!(
         Copy,
         Undo,
         Redo,
+        Dismiss,
     ]
 );
 
@@ -77,6 +78,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, ctx),
         KeyBinding::new("shift-home", SelectHome, ctx),
         KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new("escape", Dismiss, ctx),
     ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([
@@ -370,6 +372,11 @@ impl TextInput {
                 self.select_to(self.content.len(), cx);
             }
         }
+    }
+
+    /// Esc leaves the field, so window shortcuts apply again.
+    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -863,6 +870,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::dismiss))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
