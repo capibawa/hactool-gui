@@ -9,6 +9,8 @@ pub const MUTED: u32 = 0x5f6577;
 pub const ACCENT: u32 = 0x7aa2f7;
 pub const ACCENT_HOVER: u32 = 0x9bb8fa;
 pub const ACCENT_TINT: u32 = 0x232b40;
+/// Text selection, as RGBA.
+pub const SELECTION: u32 = 0x7aa2f750;
 pub const FOCUS: u32 = 0xe0e6ff;
 pub const DROP_TARGET: u32 = 0x1f2535;
 pub const OK: u32 = 0x9ece6a;
