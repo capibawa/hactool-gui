@@ -158,7 +158,8 @@ pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful
         .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
         .bg(rgb(if on { theme::ACCENT_TINT } else { theme::PANEL }))
         .text_color(rgb(if on { theme::ACCENT } else { theme::SUBTLE }))
-        .hover(|s| s.text_color(rgb(theme::TEXT)))
+        // A selected chip keeps its accent, as a selected tab does.
+        .when(!on, |c| c.hover(|s| s.text_color(rgb(theme::TEXT))))
         .cursor_pointer()
         .child(label)
 }

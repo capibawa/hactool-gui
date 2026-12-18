@@ -894,8 +894,10 @@ impl Element for TextElement {
             bounds.origin,
             size(bounds.size.width + CURSOR_W, bounds.size.height),
         );
+        let focused = focus_handle.is_focused(window);
         window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-            if let Some(selection) = prepaint.selection.take() {
+            // Only the focused field's selection is the one Copy acts on.
+            if focused && let Some(selection) = prepaint.selection.take() {
                 window.paint_quad(selection)
             }
             line.paint(
@@ -908,9 +910,7 @@ impl Element for TextElement {
             )
             .unwrap();
 
-            if focus_handle.is_focused(window)
-                && let Some(cursor) = prepaint.cursor.take()
-            {
+            if focused && let Some(cursor) = prepaint.cursor.take() {
                 window.paint_quad(cursor);
             }
         });
@@ -969,11 +969,8 @@ impl Render for TextInput {
             .rounded(px(crate::ui::RADIUS))
             .bg(rgb(theme::FIELD))
             .border_1()
-            .border_color(rgb(if focused {
-                theme::ACCENT
-            } else {
-                theme::BORDER
-            }))
+            // The focus color, as on the keyboard focus ring; accent means selected.
+            .border_color(rgb(if focused { theme::FOCUS } else { theme::BORDER }))
             .child(TextElement { input: cx.entity() })
             .when_some(self.menu, |d, position| {
                 d.child(self.render_menu(position, cx))
