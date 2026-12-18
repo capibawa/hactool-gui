@@ -90,15 +90,10 @@ impl HactoolGui {
             .map(|d| {
                 if self.summary.is_empty() {
                     // A lone view is a heading, not a switch.
-                    d.child(
-                        div()
-                            .px(px(11.))
-                            .text_size(px(ui::SMALL_TEXT))
-                            .child("Raw output"),
-                    )
+                    d.child(div().px(px(11.)).text_size(px(ui::SMALL_TEXT)).child("Log"))
                 } else {
                     d.child(view_tab("view-summary", "Summary", View::Summary))
-                        .child(view_tab("view-log", "Raw output", View::Log))
+                        .child(view_tab("view-log", "Log", View::Log))
                 }
             })
             .child(

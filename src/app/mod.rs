@@ -597,7 +597,7 @@ impl HactoolGui {
                     self.reset_results(cx);
                     self.push(
                         LineKind::Err,
-                        format!("Can't prepare {}: {e}", requested.display()),
+                        format!("Couldn't prepare {}: {e}", requested.display()),
                         cx,
                     );
                     self.status = Status::failed(&self.log);
@@ -633,7 +633,7 @@ impl HactoolGui {
         let job = match Job::spawn(&args) {
             Ok(job) => job,
             Err(e) => {
-                self.push(LineKind::Err, format!("Failed to start hactool: {e}"), cx);
+                self.push(LineKind::Err, format!("Couldn't start hactool: {e}"), cx);
                 self.status = Status::failed(&self.log);
                 return;
             }
@@ -1117,7 +1117,7 @@ impl Render for HactoolGui {
                     ))
                     .children(occupied)
                     .child(self.render_field_row(
-                        "Keys",
+                        "Keyset",
                         &self.keys,
                         keys_hint,
                         |this, cx| this.browse_into(this.keys.clone(), false, cx),

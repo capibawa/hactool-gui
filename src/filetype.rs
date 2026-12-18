@@ -62,6 +62,26 @@ impl FileType {
         }
     }
 
+    /// Its name in the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Nca => "NCA",
+            Xci => "XCI",
+            Pfs0 => "PFS0",
+            Romfs => "RomFS",
+            Hfs0 => "HFS0",
+            Npdm => "NPDM",
+            Pk11 => "Package1",
+            Pk21 => "Package2",
+            Ini1 => "INI1",
+            Kip1 => "KIP1",
+            Nso0 => "NSO0",
+            Nax0 => "NAX0",
+            Save => "Save",
+            Keygen => "BOOT0",
+        }
+    }
+
     /// Whether hactool can inspect it without a keyset or title key.
     pub fn inspects_without_keys(self) -> bool {
         matches!(self, Pfs0 | Hfs0 | Romfs | Npdm | Kip1 | Nso0 | Ini1)

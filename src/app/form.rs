@@ -30,7 +30,7 @@ impl HactoolGui {
             Some((theme::ERR, "invalid title key"))
         } else if self.file.is_some() && self.resolved_type().is_none() {
             // hactool's default.
-            Some((theme::WARN, "type not detected, so hactool assumes nca"))
+            Some((theme::WARN, "type not detected, so hactool assumes NCA"))
         } else {
             None
         }
@@ -43,14 +43,14 @@ impl HactoolGui {
             // Said by the alert instead.
             None if self.file.is_some() && detected.is_none() => {}
             None => parts.push("type: auto".to_string()),
-            Some(t) if detected == Some(t) => parts.push(format!("type: {} (detected)", t.name())),
-            Some(t) => parts.push(format!("type: {}", t.name())),
+            Some(t) if detected == Some(t) => parts.push(format!("type: {} (detected)", t.label())),
+            Some(t) => parts.push(format!("type: {}", t.label())),
         }
         let flags = [
-            (self.flags.verify, "verify"),
-            (self.flags.raw, "raw"),
+            (self.flags.verify, "verify hashes"),
+            (self.flags.raw, "keep raw"),
             (self.flags.dev, "dev keys"),
-            (self.flags.listromfs, "list romfs"),
+            (self.flags.listromfs, "list RomFS"),
             (
                 !self.inputs.invalid_title_key && !self.titlekey.read(cx).text().is_empty(),
                 "title key",
@@ -274,7 +274,7 @@ impl HactoolGui {
         let types = choices.enumerate().map(|(i, ty)| {
             chip(
                 ("type", i),
-                ty.map_or("auto", FileType::name),
+                ty.map_or("Auto", FileType::label),
                 self.intype == ty,
             )
             .when(ty.is_some() && detected == ty && self.intype != ty, |c| {
@@ -330,10 +330,10 @@ impl HactoolGui {
                         .flex()
                         .flex_wrap()
                         .gap_1()
-                        .child(flag!("verify hashes", verify))
-                        .child(flag!("keep raw", raw))
-                        .child(flag!("dev keys", dev))
-                        .child(flag!("list romfs", listromfs)),
+                        .child(flag!("Verify hashes", verify))
+                        .child(flag!("Keep raw", raw))
+                        .child(flag!("Dev keys", dev))
+                        .child(flag!("List RomFS", listromfs)),
                 ),
             )
             .child(div().flex_none().child(self.render_field_row(
@@ -367,7 +367,7 @@ impl HactoolGui {
         let keyless = self
             .resolved_type()
             .filter(|t| t.inspects_without_keys())
-            .map(|t| t.name().to_uppercase());
+            .map(FileType::label);
         if self.inputs.missing_keyset {
             let text = match (&keyless, &self.file) {
                 (Some(f), _) => format!(
