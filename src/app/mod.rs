@@ -542,7 +542,7 @@ impl HactoolGui {
         });
         self.push(LineKind::Cmd, display_command(&args), cx);
 
-        let job = match Job::spawn(&args, out.as_deref()) {
+        let job = match Job::spawn(&args) {
             Ok(job) => job,
             Err(e) => {
                 self.push(LineKind::Err, format!("Failed to start hactool: {e}"), cx);

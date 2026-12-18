@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -61,11 +62,36 @@ pub struct Request<'a> {
     pub flags: Flags,
 }
 
+/// `path` spelled so Windows lifts its 260-character limit for hactool; unchanged elsewhere.
+fn verbatim(path: &Path) -> String {
+    let text = path.display().to_string();
+    if !cfg!(windows)
+        || !path.is_absolute()
+        || text.starts_with(r"\\?\")
+        || text.starts_with(r"\\.\")
+    {
+        return text;
+    }
+    match text.strip_prefix(r"\\") {
+        Some(unc) => format!(r"\\?\UNC\{unc}"),
+        None => format!(r"\\?\{text}"),
+    }
+}
+
+/// Undoes `verbatim` in text shown to the user.
+fn unverbatim(text: &str) -> Cow<'_, str> {
+    if cfg!(windows) && text.contains(r"\\?\") {
+        text.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "").into()
+    } else {
+        text.into()
+    }
+}
+
 pub fn build_args(req: &Request) -> Vec<String> {
     let mut args = vec![if req.out.is_some() { "-x" } else { "-i" }.to_string()];
     args.push("--suppresskeys".into());
     if !req.keys.is_empty() {
-        args.push(format!("--keyset={}", req.keys));
+        args.push(format!("--keyset={}", verbatim(Path::new(req.keys))));
     }
     if let Some(ty) = req.intype {
         args.push(format!("--intype={}", ty.name()));
@@ -89,7 +115,7 @@ pub fn build_args(req: &Request) -> Vec<String> {
             .file
             .file_stem()
             .map_or("out".into(), |s| s.to_string_lossy());
-        let opt = |name: &str, path: PathBuf| format!("--{name}={}", path.display());
+        let opt = |name: &str, path: PathBuf| format!("--{name}={}", verbatim(&path));
         match req.intype {
             Some(FileType::Nca) => {
                 args.push(opt("exefsdir", out.join("exefs")));
@@ -108,7 +134,7 @@ pub fn build_args(req: &Request) -> Vec<String> {
     }
 
     // Last: our getopt doesn't permute.
-    args.push(req.file.display().to_string());
+    args.push(verbatim(req.file));
     args
 }
 
@@ -116,12 +142,13 @@ pub fn display_command(args: &[String]) -> String {
     let quoted: Vec<String> = args
         .iter()
         .map(|a| {
+            let a = unverbatim(a);
             if a.starts_with("--titlekey=") {
                 "--titlekey=[redacted]".into()
             } else if a.contains(' ') {
                 format!("\"{a}\"")
             } else {
-                a.clone()
+                a.into_owned()
             }
         })
         .collect();
@@ -135,16 +162,13 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn spawn(args: &[String], cwd: Option<&Path>) -> io::Result<Job> {
+    pub fn spawn(args: &[String]) -> io::Result<Job> {
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.arg(HACTOOL_FLAG)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(cwd) = cwd {
-            cmd.current_dir(cwd);
-        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -231,7 +255,8 @@ fn pump(
                     break;
                 }
             }
-            let text = diagnostic(String::from_utf8_lossy(&buf).trim_end()).to_string();
+            let line = String::from_utf8_lossy(&buf);
+            let text = diagnostic(&unverbatim(line.trim_end())).to_string();
             buf.clear();
             // hactool warns about ~/.switch/prod.keys even when --keyset was given.
             if keyset_given
@@ -275,5 +300,30 @@ mod tests {
         assert!(!display.contains(key));
         let warning = format!("[WARN]: Invalid title.keys content: dummy, (value {key})");
         assert!(!diagnostic(&warning).contains(key));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn passes_windows_paths_verbatim_but_shows_them_plain() {
+        let args = build_args(&Request {
+            file: Path::new(r"C:\games\x.nsp"),
+            keys: r"C:\keys\prod.keys",
+            out: Some(Path::new(r"C:\games\x_out")),
+            intype: Some(FileType::Pfs0),
+            titlekey: "",
+            flags: Flags::default(),
+        });
+        assert!(args.contains(&r"--keyset=\\?\C:\keys\prod.keys".to_string()));
+        assert!(args.contains(&r"--outdir=\\?\C:\games\x_out".to_string()));
+        assert_eq!(args.last().unwrap(), r"\\?\C:\games\x.nsp");
+        assert!(!display_command(&args).contains(r"\\?\"));
+        assert_eq!(
+            verbatim(Path::new(r"\\server\share\x")),
+            r"\\?\UNC\server\share\x"
+        );
+        assert_eq!(
+            unverbatim(r"Saving a to \\?\UNC\server\share\x..."),
+            r"Saving a to \\server\share\x..."
+        );
     }
 }
