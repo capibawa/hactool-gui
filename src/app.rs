@@ -205,6 +205,8 @@ pub struct HactoolGui {
     /// Why the last paste or drop was ignored, shown briefly in the status bar.
     notice: Option<SharedString>,
     compact: bool,
+    /// What the window title was last set to.
+    window_title: SharedString,
     status: Status,
     /// Validity of the keyset and title key fields.
     inputs: KeyInputs,
@@ -262,6 +264,7 @@ impl HactoolGui {
             copied: None,
             notice: None,
             compact: false,
+            window_title: "hactool".into(),
             status: Status::Idle,
             inputs: KeyInputs::default(),
             _subscriptions: subscriptions,
@@ -1854,6 +1857,14 @@ impl Focusable for HactoolGui {
 impl Render for HactoolGui {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compact = window.viewport_size().height < px(COMPACT_HEIGHT);
+        let title: SharedString = match &self.file {
+            Some(file) => format!("{} — hactool", file.name).into(),
+            None => "hactool".into(),
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         // "Jump to latest" depends on the scroll position; refresh once a pending scroll lands.
         if self.log_scroll.0.borrow().deferred_scroll_to_item.is_some() {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
