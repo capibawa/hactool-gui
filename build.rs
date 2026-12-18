@@ -12,6 +12,8 @@ fn c_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+const FILL: &str = "memset(buf, 0xCC, read_size); /* Debug in case I fuck this up somehow... */";
+
 /// Copies `file` into `out` with `edits` applied, failing loudly if upstream changed.
 fn patch(root: &Path, out: &Path, file: &str, edits: &[(&str, &str)]) -> PathBuf {
     let mut text = std::fs::read_to_string(root.join(file)).unwrap();
@@ -47,6 +49,19 @@ fn main() {
             &out,
             "save.c",
             &[("init_info[ivfc->num_levels]", "init_info[IVFC_MAX_LEVEL]")],
+        ),
+        // Drop a debug fill of each 4 MB copy buffer: it cost a 4 MB write per extracted file,
+        // and the buffer is always read into before it's written out. nax0.c keeps its fill,
+        // as it decrypts past what it read.
+        patch(root, &out, "utils.c", &[(FILL, "")]),
+        patch(
+            root,
+            &out,
+            "nca.c",
+            &[
+                (&format!("\n{:20}{FILL}", ""), "\n"),
+                (&format!("\n{:4}{FILL}", ""), "\n"),
+            ],
         ),
         // Open the input with wide, long-path-capable APIs; see compat/io.c.
         patch(
