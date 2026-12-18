@@ -9,8 +9,8 @@ use gpui::SharedString;
 pub const HACTOOL_FLAG: &str = "--hactool";
 
 pub const TYPES: &[&str] = &[
-    "auto", "nca", "xci", "pfs0", "romfs", "hfs0", "npdm", "pk11", "pk21", "ini1", "kip1", "nax0",
-    "save", "keygen",
+    "auto", "nca", "xci", "pfs0", "romfs", "hfs0", "npdm", "pk11", "pk21", "ini1", "kip1", "nso0",
+    "nax0", "save", "keygen",
 ];
 
 pub fn guess_type(path: &Path) -> usize {
@@ -21,6 +21,7 @@ pub fn guess_type(path: &Path) -> usize {
     let name = match ext.as_str() {
         "nsp" => "pfs0",
         "kip" => "kip1",
+        "nso" => "nso0",
         "ini" => "ini1",
         e => e,
     };
@@ -100,6 +101,7 @@ pub fn build_args(req: &Request) -> Vec<String> {
                 args.push(opt("json", out.join(format!("{stem}.json"))));
                 args.push(opt("uncompressed", out.join(format!("{stem}.kip1"))));
             }
+            "nso0" => args.push(opt("uncompressed", out.join(format!("{stem}.nso")))),
             "nax0" => args.push(opt("plaintext", out.join(format!("{stem}.dec")))),
             "keygen" => {}
             _ => args.push(opt("outdir", out.to_path_buf())),
