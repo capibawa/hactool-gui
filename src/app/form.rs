@@ -8,20 +8,20 @@ impl HactoolGui {
                 Some(note) => format!("Enter exactly 32 hex digits · {note}"),
                 None => "Enter exactly 32 hex digits".into(),
             };
-            return Some((theme::ERR, text.into()));
+            return Some((theme::colors().err, text.into()));
         }
         // A failed ticket stays reported even beside a key typed earlier, which it didn't replace.
         match &self.ticket {
             TicketNote::Found { key, file } if *key == current => {
-                Some((theme::SUBTLE, format!("From {file}").into()))
+                Some((theme::colors().subtle, format!("From {file}").into()))
             }
             TicketNote::Personalized(file) => Some((
-                theme::WARN,
+                theme::colors().warn,
                 format!("{file} is personalized to one console, so its key can't be used").into(),
             )),
-            TicketNote::Unreadable(msg) => Some((theme::ERR, msg.clone())),
+            TicketNote::Unreadable(msg) => Some((theme::colors().err, msg.clone())),
             TicketNote::Ambiguous(n) if current.is_empty() => Some((
-                theme::WARN,
+                theme::colors().warn,
                 format!("{n} tickets in this folder; pick one with Load ticket").into(),
             )),
             _ => None,
@@ -31,10 +31,13 @@ impl HactoolGui {
     /// A problem in the options, shown beside the toggle even while they're collapsed.
     pub(super) fn options_alert(&self) -> Option<(u32, &'static str)> {
         if self.inputs.invalid_title_key {
-            Some((theme::ERR, "invalid title key"))
+            Some((theme::colors().err, "invalid title key"))
         } else if self.file.is_some() && self.resolved_type().is_none() {
             // hactool's default.
-            Some((theme::WARN, "type not detected, so hactool assumes NCA"))
+            Some((
+                theme::colors().warn,
+                "type not detected, so hactool assumes NCA",
+            ))
         } else {
             None
         }
@@ -79,13 +82,13 @@ impl HactoolGui {
             .px_4()
             .rounded(px(ui::PANEL_RADIUS))
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::PANEL))
+            .border_color(rgb(theme::colors().border))
+            .bg(rgb(theme::colors().panel))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::FIELD)))
+            .hover(|s| s.bg(rgb(theme::colors().field)))
             .drag_over::<ExternalPaths>(|s, _, _, _| {
-                s.border_color(rgb(theme::ACCENT))
-                    .bg(rgb(theme::DROP_TARGET))
+                s.border_color(rgb(theme::colors().accent))
+                    .bg(rgb(theme::colors().drop_target))
             })
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.browse_file(cx)));
 
@@ -102,7 +105,7 @@ impl HactoolGui {
                             div()
                                 .text_center()
                                 .text_size(px(ui::SMALL_TEXT))
-                                .text_color(rgb(theme::MUTED))
+                                .text_color(rgb(theme::colors().muted))
                                 .child(
                                     "NSP · XCI · NCA · RomFS · HFS0 · NPDM · KIP1 · INI1 · NSO0 · \
                                      NAX0 · Save · Package1/2 · BOOT0",
@@ -120,8 +123,8 @@ impl HactoolGui {
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .bg(rgb(theme::FIELD))
-                .text_color(rgb(theme::ACCENT))
+                .bg(rgb(theme::colors().field))
+                .text_color(rgb(theme::colors().accent))
                 .text_size(px(if self.compact { 9. } else { 11. }))
                 .font_weight(FontWeight::BOLD)
                 .child(file.ext.clone()),
@@ -147,7 +150,7 @@ impl HactoolGui {
                         div()
                             .truncate()
                             .text_size(px(ui::SMALL_TEXT))
-                            .text_color(rgb(theme::MUTED))
+                            .text_color(rgb(theme::colors().muted))
                             .child(file.dir.clone()),
                     )
                 }),
@@ -155,7 +158,7 @@ impl HactoolGui {
         .child(
             div()
                 .flex_none()
-                .text_color(rgb(theme::SUBTLE))
+                .text_color(rgb(theme::colors().subtle))
                 .child(file.size.clone()),
         )
         .child(
@@ -220,8 +223,8 @@ impl HactoolGui {
             .border_1()
             .border_color(transparent_black())
             .cursor_pointer()
-            .text_color(rgb(theme::SUBTLE))
-            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .text_color(rgb(theme::colors().subtle))
+            .hover(|s| s.text_color(rgb(theme::colors().text)))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.show_options = !this.show_options;
                 cx.notify();
@@ -244,7 +247,7 @@ impl HactoolGui {
                 div()
                     .truncate()
                     .text_size(px(ui::SMALL_TEXT))
-                    .text_color(rgb(theme::MUTED))
+                    .text_color(rgb(theme::colors().muted))
                     .child(self.options_summary(cx)),
             );
 
@@ -291,7 +294,7 @@ impl HactoolGui {
                 self.intype == ty,
             )
             .when(ty.is_some() && detected == ty && self.intype != ty, |c| {
-                c.border_dashed().border_color(rgb(theme::ACCENT))
+                c.border_dashed().border_color(rgb(theme::colors().accent))
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.intype = ty;
@@ -373,9 +376,9 @@ impl HactoolGui {
             .flex_col()
             .min_h_0()
             .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(theme::PANEL))
+            .bg(rgb(theme::colors().panel))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::colors().border))
             .child(content)
             .children(self.scrollbar(
                 "options-thumb",
@@ -409,16 +412,16 @@ impl HactoolGui {
                 Some(note) => format!("Keyset file not found · {note}"),
                 None => "Keyset file not found".into(),
             };
-            return Some((theme::ERR, text.into()));
+            return Some((theme::colors().err, text.into()));
         }
         if keys.is_empty() {
             return Some(match keyless {
                 Some(f) => (
-                    theme::SUBTLE,
+                    theme::colors().subtle,
                     format!("No keyset needed to inspect {f}").into(),
                 ),
                 None => (
-                    theme::WARN,
+                    theme::colors().warn,
                     "No keyset: encrypted content can't be decrypted".into(),
                 ),
             });
@@ -442,7 +445,7 @@ impl HactoolGui {
             .child(
                 div()
                     .id("occupied")
-                    .text_color(rgb(theme::WARN))
+                    .text_color(rgb(theme::colors().warn))
                     .tooltip(tooltip(occupied.path.display().to_string()))
                     .child(if self.compact {
                         format!("{name} isn't empty.")

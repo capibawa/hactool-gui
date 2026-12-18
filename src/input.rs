@@ -418,10 +418,14 @@ impl TextInput {
                 .px_3()
                 .py_1()
                 .rounded(px(crate::ui::RADIUS))
-                .text_color(rgb(if enabled { theme::TEXT } else { theme::MUTED }))
+                .text_color(rgb(if enabled {
+                    theme::colors().text
+                } else {
+                    theme::colors().muted
+                }))
                 .when(enabled, |d| {
                     d.cursor_pointer()
-                        .hover(|s| s.bg(rgb(theme::HOVER)))
+                        .hover(|s| s.bg(rgb(theme::colors().hover)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.menu = None;
                             run(this, window, cx);
@@ -439,8 +443,8 @@ impl TextInput {
                     .flex_col()
                     .rounded(px(crate::ui::RADIUS))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
-                    .bg(rgb(theme::FIELD))
+                    .border_color(rgb(theme::colors().border))
+                    .bg(rgb(theme::colors().field))
                     .text_size(px(13.))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.menu = None;
@@ -773,7 +777,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgb(theme::MUTED).into())
+            (input.placeholder.clone(), rgb(theme::colors().muted).into())
         } else {
             (content, style.color)
         };
@@ -849,7 +853,7 @@ impl Element for TextElement {
                         point(left + cursor_pos, bounds.top()),
                         size(CURSOR_W, bounds.bottom() - bounds.top()),
                     ),
-                    rgb(theme::ACCENT),
+                    rgb(theme::colors().accent),
                 )),
             )
         } else {
@@ -859,7 +863,7 @@ impl Element for TextElement {
                         point(left + line.x_for_index(selected_range.start), bounds.top()),
                         point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
-                    rgba(theme::SELECTION),
+                    rgba(theme::colors().selection),
                 )),
                 None,
             )
@@ -967,10 +971,14 @@ impl Render for TextInput {
             .items_center()
             .overflow_hidden()
             .rounded(px(crate::ui::RADIUS))
-            .bg(rgb(theme::FIELD))
+            .bg(rgb(theme::colors().field))
             .border_1()
             // The focus color, as on the keyboard focus ring; accent means selected.
-            .border_color(rgb(if focused { theme::FOCUS } else { theme::BORDER }))
+            .border_color(rgb(if focused {
+                theme::colors().focus
+            } else {
+                theme::colors().border
+            }))
             .child(TextElement { input: cx.entity() })
             .when_some(self.menu, |d, position| {
                 d.child(self.render_menu(position, cx))

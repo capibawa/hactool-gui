@@ -2,7 +2,7 @@
 
 A small desktop frontend for [hactool](https://github.com/SciresM/hactool), built with Rust and [gpui](https://www.gpui.rs/).
 
-hactool is compiled into the app, so there's a single executable and nothing else to install.
+hactool is compiled into the app, so there's a single executable and nothing else to install. It follows your system's light or dark mode.
 
 ![Screenshot](docs/screenshot.png)
 

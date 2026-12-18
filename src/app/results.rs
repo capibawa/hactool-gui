@@ -29,7 +29,7 @@ impl HactoolGui {
                         .flex_col()
                         .gap_1()
                         .text_size(px(ui::SMALL_TEXT))
-                        .text_color(rgb(theme::MUTED))
+                        .text_color(rgb(theme::colors().muted))
                         .children(shortcuts.into_iter().map(|(keys, what)| {
                             div()
                                 .flex()
@@ -39,7 +39,7 @@ impl HactoolGui {
                                         .w(px(70.))
                                         .flex()
                                         .justify_end()
-                                        .text_color(rgb(theme::SUBTLE))
+                                        .text_color(rgb(theme::colors().subtle))
                                         .child(keys),
                                 )
                                 .child(what)
@@ -120,7 +120,7 @@ impl HactoolGui {
                     .px_2()
                     .truncate()
                     .text_size(px(ui::SMALL_TEXT))
-                    .text_color(rgb(theme::MUTED))
+                    .text_color(rgb(theme::colors().muted))
                     // In full, for when a narrow window cuts it off.
                     .when(!detail.is_empty(), |d| d.tooltip(tooltip(detail.clone())))
                     .child(detail),
@@ -159,7 +159,7 @@ impl HactoolGui {
                     .w(px(LABEL_COL_W))
                     .flex_none()
                     .truncate()
-                    .text_color(rgb(theme::SUBTLE))
+                    .text_color(rgb(theme::colors().subtle))
                     .child(row.label.clone()),
             )
             .child(
@@ -170,7 +170,7 @@ impl HactoolGui {
                     .px_1()
                     .rounded(px(ui::RADIUS))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(theme::FIELD)))
+                    .hover(|s| s.bg(rgb(theme::colors().field)))
                     // Gone once copied, so it doesn't cover the confirmation.
                     .when(!copied, |d| d.tooltip(tooltip("Click to copy")))
                     .child(row.value.clone())
@@ -183,7 +183,7 @@ impl HactoolGui {
                     div()
                         .flex_none()
                         .text_size(px(ui::SMALL_TEXT))
-                        .text_color(rgb(theme::OK))
+                        .text_color(rgb(theme::colors().ok))
                         .child("Copied"),
                 )
             })
@@ -240,7 +240,7 @@ impl HactoolGui {
                 .px_1()
                 .truncate()
                 .text_size(px(ui::SMALL_TEXT))
-                .text_color(rgb(theme::SUBTLE))
+                .text_color(rgb(theme::colors().subtle))
                 .tooltip(tooltip(pairs.join("\n")))
                 .child(pairs.join(" · "))
                 .into_any_element()
@@ -278,12 +278,15 @@ impl HactoolGui {
                 .border_1()
                 .border_color(transparent_black())
                 .text_size(px(ui::SMALL_TEXT))
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(theme::colors().muted))
                 .cursor_pointer()
                 .when(self.size_order != SizeOrder::Listed, |d| {
-                    d.text_color(rgb(theme::ACCENT))
+                    d.text_color(rgb(theme::colors().accent))
                 })
-                .hover(|s| s.text_color(rgb(theme::TEXT)).bg(rgb(theme::FIELD)))
+                .hover(|s| {
+                    s.text_color(rgb(theme::colors().text))
+                        .bg(rgb(theme::colors().field))
+                })
                 .tooltip(tooltip(sort_hint)),
         )
         .child(sort_label)
@@ -317,9 +320,9 @@ impl HactoolGui {
                 .h(px(24.))
                 .px_1()
                 .border_b_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::colors().border))
                 .text_size(px(ui::SMALL_TEXT))
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(theme::colors().muted))
                 .child(div().flex_1().min_w_0().child("Path"))
                 .child(sort)
                 .when(has_verification, |d| {
@@ -337,7 +340,7 @@ impl HactoolGui {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .text_color(rgb(theme::SUBTLE))
+                .text_color(rgb(theme::colors().subtle))
                 .child(format!("No files match “{query}”"))
                 .child(
                     button(
@@ -368,7 +371,7 @@ impl HactoolGui {
                                 .gap_3()
                                 .px_1()
                                 .rounded(px(ui::RADIUS))
-                                .hover(|s| s.bg(rgb(theme::FIELD)))
+                                .hover(|s| s.bg(rgb(theme::colors().field)))
                                 .child(path_cell(&file.path))
                                 .child(
                                     div()
@@ -376,7 +379,7 @@ impl HactoolGui {
                                         .flex()
                                         .justify_end()
                                         .px_1()
-                                        .text_color(rgb(theme::SUBTLE))
+                                        .text_color(rgb(theme::colors().subtle))
                                         .child(human_size(file.size)),
                                 )
                                 .when(has_verification, |d| {
@@ -385,9 +388,9 @@ impl HactoolGui {
                                             .w(px(HASH_COL_W))
                                             .text_size(px(ui::SMALL_TEXT))
                                             .text_color(rgb(match file.verification {
-                                                Some("GOOD") => theme::OK,
-                                                Some(_) => theme::ERR,
-                                                None => theme::MUTED,
+                                                Some("GOOD") => theme::colors().ok,
+                                                Some(_) => theme::colors().err,
+                                                None => theme::colors().muted,
                                             }))
                                             .child(file.verification.unwrap_or("—")),
                                     )
@@ -465,8 +468,8 @@ impl HactoolGui {
         Some(
             thumb
                 .rounded_full()
-                .bg(rgb(theme::THUMB))
-                .hover(|s| s.bg(rgb(theme::SUBTLE)))
+                .bg(rgb(theme::colors().thumb))
+                .hover(|s| s.bg(rgb(theme::colors().subtle)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -517,7 +520,7 @@ impl HactoolGui {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(theme::SUBTLE))
+                .text_color(rgb(theme::colors().subtle))
                 .child("No lines match")
                 .into_any_element()
         } else {
@@ -530,10 +533,10 @@ impl HactoolGui {
                             let ix = this.log_index(row);
                             let line = &this.log[ix];
                             let color = match line.kind {
-                                LineKind::Cmd => theme::ACCENT,
-                                LineKind::Out => theme::TEXT,
-                                LineKind::Warn => theme::WARN,
-                                LineKind::Err => theme::ERR,
+                                LineKind::Cmd => theme::colors().accent,
+                                LineKind::Out => theme::colors().text,
+                                LineKind::Warn => theme::colors().warn,
+                                LineKind::Err => theme::colors().err,
                             };
                             let selected = this.highlight == Some(ix);
                             div()
@@ -547,9 +550,9 @@ impl HactoolGui {
                                 .cursor_pointer()
                                 .map(|d| {
                                     if selected {
-                                        d.bg(rgb(theme::ACCENT_TINT))
+                                        d.bg(rgb(theme::colors().accent_tint))
                                     } else {
-                                        d.hover(|s| s.bg(rgb(theme::FIELD)))
+                                        d.hover(|s| s.bg(rgb(theme::colors().field)))
                                     }
                                 })
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -560,7 +563,7 @@ impl HactoolGui {
                                 .when(line.repeats > 1, |d| {
                                     d.child(
                                         div()
-                                            .text_color(rgb(theme::MUTED))
+                                            .text_color(rgb(theme::colors().muted))
                                             .child(format!("×{}", line.repeats)),
                                     )
                                 })
@@ -628,28 +631,31 @@ impl HactoolGui {
 
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, text) = match &self.status {
-            Status::Idle => (theme::MUTED, "Ready".to_string()),
+            Status::Idle => (theme::colors().muted, "Ready".to_string()),
             Status::Running(active) => (
-                theme::ACCENT,
+                theme::colors().accent,
                 format!("Running… {}", ui::duration(active.start.elapsed())),
             ),
             Status::Finished {
                 elapsed, outcome, ..
             } => match outcome {
-                Outcome::Ok => (theme::OK, format!("Finished in {}", ui::duration(*elapsed))),
+                Outcome::Ok => (
+                    theme::colors().ok,
+                    format!("Finished in {}", ui::duration(*elapsed)),
+                ),
                 Outcome::Errors(1) => (
-                    theme::WARN,
+                    theme::colors().warn,
                     format!("Finished with 1 error in {}", ui::duration(*elapsed)),
                 ),
                 Outcome::Errors(n) => (
-                    theme::WARN,
+                    theme::colors().warn,
                     format!("Finished with {n} errors in {}", ui::duration(*elapsed)),
                 ),
                 Outcome::Failed(Some(code)) => {
-                    (theme::ERR, format!("Failed with exit code {code}"))
+                    (theme::colors().err, format!("Failed with exit code {code}"))
                 }
-                Outcome::Failed(None) => (theme::ERR, "Failed".to_string()),
-                Outcome::Stopped => (theme::WARN, "Stopped".to_string()),
+                Outcome::Failed(None) => (theme::colors().err, "Failed".to_string()),
+                Outcome::Stopped => (theme::colors().warn, "Stopped".to_string()),
             },
         };
 
@@ -684,8 +690,8 @@ impl HactoolGui {
             .min_h(px(32.))
             .px_4()
             .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::PANEL))
+            .border_color(rgb(theme::colors().border))
+            .bg(rgb(theme::colors().panel))
             .text_size(px(ui::SMALL_TEXT))
             .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
             .child(
@@ -694,7 +700,12 @@ impl HactoolGui {
                     .flex_1()
                     .min_w_0()
                     .gap_2()
-                    .child(div().flex_none().text_color(rgb(theme::SUBTLE)).child(text))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(theme::colors().subtle))
+                            .child(text),
+                    )
                     .when_some(self.notice.as_ref(), |d, notice| {
                         d.child(
                             div()
@@ -702,9 +713,9 @@ impl HactoolGui {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(rgb(if notice.error {
-                                    theme::ERR
+                                    theme::colors().err
                                 } else {
-                                    theme::WARN
+                                    theme::colors().warn
                                 }))
                                 .tooltip(tooltip(notice.text.clone()))
                                 .child(notice.text.clone()),
@@ -716,7 +727,7 @@ impl HactoolGui {
                                 .id("first-error")
                                 .min_w_0()
                                 .truncate()
-                                .text_color(rgb(theme::ERR))
+                                .text_color(rgb(theme::colors().err))
                                 .tooltip(tooltip(self.log[ix].text.clone()))
                                 .child(self.log[ix].text.clone()),
                         )
@@ -746,7 +757,7 @@ impl HactoolGui {
                         .min_w_0()
                         .max_w(px(220.))
                         .truncate()
-                        .text_color(rgb(theme::MUTED))
+                        .text_color(rgb(theme::colors().muted))
                         .tooltip(tooltip(out.display().to_string()))
                         .child(file_name(&out)),
                 )
@@ -775,7 +786,7 @@ fn path_cell(path: &str) -> impl IntoElement {
         .child(
             div()
                 .flex_none()
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(theme::colors().muted))
                 .child(prefix.to_string()),
         )
         .child(div().flex_1().min_w_0().truncate().child(name.to_string()))
@@ -787,7 +798,7 @@ fn panel() -> gpui::Div {
         .min_h_0()
         .overflow_hidden()
         .rounded(px(ui::PANEL_RADIUS))
-        .bg(rgb(theme::PANEL))
+        .bg(rgb(theme::colors().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::colors().border))
 }

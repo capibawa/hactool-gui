@@ -49,25 +49,25 @@ pub fn button(
             base.h(px(CONTROL_H))
                 .min_w(px(BUTTON_MIN_W))
                 .px(px(14.))
-                .bg(rgb(theme::ACCENT))
-                .text_color(rgb(theme::BG)),
-            theme::ACCENT_HOVER,
+                .bg(rgb(theme::colors().accent))
+                .text_color(rgb(theme::colors().bg)),
+            theme::colors().accent_hover,
         ),
         ButtonStyle::Secondary => (
             base.h(px(CONTROL_H))
                 .min_w(px(BUTTON_MIN_W))
                 .px(px(14.))
-                .bg(rgb(theme::FIELD))
-                .text_color(rgb(theme::TEXT))
-                .border_color(rgb(theme::BORDER)),
-            theme::HOVER,
+                .bg(rgb(theme::colors().field))
+                .text_color(rgb(theme::colors().text))
+                .border_color(rgb(theme::colors().border)),
+            theme::colors().hover,
         ),
         ButtonStyle::Ghost => (
             base.h(px(SMALL_H))
                 .px(px(8.))
-                .text_color(rgb(theme::SUBTLE))
+                .text_color(rgb(theme::colors().subtle))
                 .text_size(px(SMALL_TEXT)),
-            theme::HOVER,
+            theme::colors().hover,
         ),
     };
     base.map(|d| {
@@ -90,7 +90,7 @@ pub fn set_keyboard_focus(on: bool) -> bool {
 pub fn focusable(el: Stateful<Div>) -> Stateful<Div> {
     let el = el.tab_index(0);
     if KEYBOARD_FOCUS.load(Ordering::Relaxed) {
-        el.focus(|s| s.border_1().border_color(rgb(theme::FOCUS)))
+        el.focus(|s| s.border_1().border_color(rgb(theme::colors().focus)))
     } else {
         el
     }
@@ -106,9 +106,9 @@ impl Render for Tooltip {
             .py_1()
             .rounded(px(RADIUS))
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::FIELD))
-            .text_color(rgb(theme::TEXT))
+            .border_color(rgb(theme::colors().border))
+            .bg(rgb(theme::colors().field))
+            .text_color(rgb(theme::colors().text))
             .text_size(px(SMALL_TEXT))
             .child(self.0.clone())
     }
@@ -136,12 +136,14 @@ pub fn tab(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<
             .cursor_pointer()
             .map(|d| {
                 if on {
-                    d.border_color(rgb(theme::ACCENT))
-                        .bg(rgb(theme::ACCENT_TINT))
-                        .text_color(rgb(theme::ACCENT))
+                    d.border_color(rgb(theme::colors().accent))
+                        .bg(rgb(theme::colors().accent_tint))
+                        .text_color(rgb(theme::colors().accent))
                 } else {
-                    d.text_color(rgb(theme::SUBTLE))
-                        .hover(|s| s.text_color(rgb(theme::TEXT)).bg(rgb(theme::HOVER)))
+                    d.text_color(rgb(theme::colors().subtle)).hover(|s| {
+                        s.text_color(rgb(theme::colors().text))
+                            .bg(rgb(theme::colors().hover))
+                    })
                 }
             })
             .child(label),
@@ -155,11 +157,25 @@ pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful
         .rounded(px(RADIUS))
         .border_1()
         .text_size(px(SMALL_TEXT))
-        .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
-        .bg(rgb(if on { theme::ACCENT_TINT } else { theme::PANEL }))
-        .text_color(rgb(if on { theme::ACCENT } else { theme::SUBTLE }))
+        .border_color(rgb(if on {
+            theme::colors().accent
+        } else {
+            theme::colors().border
+        }))
+        .bg(rgb(if on {
+            theme::colors().accent_tint
+        } else {
+            theme::colors().panel
+        }))
+        .text_color(rgb(if on {
+            theme::colors().accent
+        } else {
+            theme::colors().subtle
+        }))
         // A selected chip keeps its accent, as a selected tab does.
-        .when(!on, |c| c.hover(|s| s.text_color(rgb(theme::TEXT))))
+        .when(!on, |c| {
+            c.hover(|s| s.text_color(rgb(theme::colors().text)))
+        })
         .cursor_pointer()
         .child(label)
 }
@@ -168,7 +184,7 @@ pub fn label(text: &'static str) -> Div {
     div()
         .w(px(LABEL_W))
         .flex_none()
-        .text_color(rgb(theme::SUBTLE))
+        .text_color(rgb(theme::colors().subtle))
         .child(text)
 }
 

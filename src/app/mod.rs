@@ -252,6 +252,7 @@ pub struct HactoolGui {
 
 impl HactoolGui {
     pub fn new(window: &mut Window, initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        theme::follow(window.appearance());
         let (saved_keys, settings_error) = match config::saved_keys() {
             Ok(saved) => (Some(saved.unwrap_or_default()), None),
             Err(e) => (None, Some(e)),
@@ -271,6 +272,12 @@ impl HactoolGui {
             cx.observe(&out, |_, _, cx| cx.notify()),
             cx.observe(&filter, |this, _, cx| this.refilter(cx)),
             cx.observe(&log_filter, |this, _, cx| this.refilter_log(cx)),
+            // The system's light or dark mode, as it changes.
+            cx.observe_window_appearance(window, |_, window, _| {
+                if theme::follow(window.appearance()) {
+                    window.refresh();
+                }
+            }),
             // The keyset may have been created or moved while the window was in the background.
             cx.observe_window_activation(window, |this, _, cx| this.check_inputs(cx)),
             // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
@@ -1170,7 +1177,7 @@ impl Render for HactoolGui {
                     cx.notify();
                 }
             }))
-            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(theme::DROP_TARGET)))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(theme::colors().drop_target)))
             .on_drop(
                 cx.listener(|this, paths: &ExternalPaths, _, cx| {
                     this.open_paths(paths.paths(), cx)
@@ -1179,8 +1186,8 @@ impl Render for HactoolGui {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(theme::BG))
-            .text_color(rgb(theme::TEXT))
+            .bg(rgb(theme::colors().bg))
+            .text_color(rgb(theme::colors().text))
             .text_size(px(13.))
             .child(
                 div()
