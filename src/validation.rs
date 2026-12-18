@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use crate::filetype::FileType;
+
 #[derive(Default)]
 pub struct KeyInputs {
     pub missing_keyset: bool,
@@ -15,18 +17,11 @@ impl KeyInputs {
         }
     }
 
-    pub fn allows(&self, format: &str, extract: bool) -> bool {
+    /// Whether a run may go ahead; an unknown type is treated as needing keys.
+    pub fn allows(&self, ty: Option<FileType>, extract: bool) -> bool {
         (!self.missing_keyset && !self.invalid_title_key)
-            || (!extract && inspects_without_keys(format))
+            || (!extract && ty.is_some_and(FileType::inspects_without_keys))
     }
-}
-
-/// Formats hactool can inspect without a keyset or title key.
-pub fn inspects_without_keys(format: &str) -> bool {
-    matches!(
-        format,
-        "pfs0" | "hfs0" | "romfs" | "npdm" | "kip1" | "nso0" | "ini1"
-    )
 }
 
 #[cfg(test)]
@@ -37,10 +32,11 @@ mod tests {
     fn validates_explicit_values_and_allows_keyless_info() {
         let invalid = KeyInputs::check("missing/dummy.keys", &"z".repeat(32));
         assert!(invalid.missing_keyset && invalid.invalid_title_key);
-        assert!(invalid.allows("pfs0", false));
-        assert!(!invalid.allows("nca", false));
-        assert!(!invalid.allows("pfs0", true));
-        assert!(KeyInputs::check("", "").allows("nca", false));
+        assert!(invalid.allows(Some(FileType::Pfs0), false));
+        assert!(!invalid.allows(Some(FileType::Nca), false));
+        assert!(!invalid.allows(None, false));
+        assert!(!invalid.allows(Some(FileType::Pfs0), true));
+        assert!(KeyInputs::check("", "").allows(Some(FileType::Nca), false));
         assert!(!KeyInputs::check("", &"aF".repeat(16)).invalid_title_key);
         assert!(KeyInputs::check("", "abc").invalid_title_key);
     }

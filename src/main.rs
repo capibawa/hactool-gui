@@ -13,6 +13,7 @@ macro_rules! secondary {
 
 mod app;
 mod config;
+mod filetype;
 mod info;
 mod input;
 mod output;

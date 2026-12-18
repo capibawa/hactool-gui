@@ -10,19 +10,19 @@ use gpui::{
 };
 
 use crate::config;
+use crate::filetype::FileType;
 use crate::info::{self, SizeOrder, Summary};
 use crate::input::TextInput;
 use crate::output::{self, Destination};
 use crate::runner::{
-    Flags, Job, LineKind, LogLine, Request, TYPES, build_args, detect_type, display_command,
-    first_error,
+    Flags, Job, LineKind, LogLine, Request, build_args, display_command, first_error,
 };
 use crate::theme;
 use crate::ticket::{self, TitleKey};
 use crate::ui::{
     self, ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab, tooltip,
 };
-use crate::validation::{KeyInputs, inspects_without_keys};
+use crate::validation::KeyInputs;
 
 actions!(
     hactool_gui,
@@ -70,8 +70,7 @@ struct SelectedFile {
     dir: SharedString,
     ext: SharedString,
     size: SharedString,
-    /// Index into `TYPES`; 0 if unknown.
-    detected: usize,
+    detected: Option<FileType>,
 }
 
 impl SelectedFile {
@@ -90,7 +89,7 @@ impl SelectedFile {
                 .map(|m| human_size(m.len()))
                 .unwrap_or_default()
                 .into(),
-            detected: detect_type(path),
+            detected: FileType::detect(path),
         }
     }
 }
@@ -181,7 +180,8 @@ pub struct HactoolGui {
     /// Last auto-filled output dir.
     auto_out: Option<String>,
     occupied: Option<Occupied>,
-    intype: usize,
+    /// `None` for auto.
+    intype: Option<FileType>,
     flags: Flags,
     show_options: bool,
     summary: Summary,
@@ -248,7 +248,7 @@ impl HactoolGui {
             ticket: TicketNote::None,
             auto_out: None,
             occupied: None,
-            intype: 0,
+            intype: None,
             flags: Flags::default(),
             show_options: false,
             summary: Summary::default(),
@@ -332,17 +332,10 @@ impl HactoolGui {
         matches!(self.status, Status::Running(_))
     }
 
-    /// The chosen type index, or the detected one when set to auto.
-    fn resolved_type(&self) -> Option<usize> {
+    /// The chosen type, or the detected one when set to auto.
+    fn resolved_type(&self) -> Option<FileType> {
         let file = self.file.as_ref()?;
-        Some(match self.intype {
-            0 => file.detected,
-            t => t,
-        })
-    }
-
-    fn format(&self) -> Option<&'static str> {
-        self.resolved_type().map(|t| TYPES[t])
+        self.intype.or(file.detected)
     }
 
     fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -389,7 +382,8 @@ impl HactoolGui {
     /// Fills the title key from a ticket next to an NCA, unless the user typed one.
     fn scan_tickets(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.forget_ticket(cx);
-        if TYPES[self.intype] != "nca" || !self.titlekey.read(cx).text().is_empty() {
+        if self.resolved_type() != Some(FileType::Nca) || !self.titlekey.read(cx).text().is_empty()
+        {
             return;
         }
         let tickets = path.parent().map(ticket::find).unwrap_or_default();
@@ -482,11 +476,9 @@ impl HactoolGui {
     }
 
     fn can_run(&self, extract: bool, cx: &App) -> bool {
-        let Some(format) = self.format() else {
-            return false;
-        };
-        !self.running()
-            && self.inputs.allows(format, extract)
+        self.file.is_some()
+            && !self.running()
+            && self.inputs.allows(self.resolved_type(), extract)
             && (!extract || !self.out.read(cx).text().is_empty())
     }
 
@@ -502,12 +494,10 @@ impl HactoolGui {
         }
         let keys = self.keys.read(cx).text();
         let titlekey = self.titlekey.read(cx).text();
-        let (Some(file), Some(intype)) = (
-            self.file.as_ref().map(|f| f.path.clone()),
-            self.resolved_type(),
-        ) else {
+        let Some(file) = self.file.as_ref().map(|f| f.path.clone()) else {
             return;
         };
+        let intype = self.resolved_type();
         let mut out = None;
         let mut created_out = false;
         if extract {
@@ -845,11 +835,11 @@ impl HactoolGui {
     }
 
     fn options_summary(&self, cx: &App) -> String {
-        let detected = self.file.as_ref().map(|f| f.detected);
+        let detected = self.file.as_ref().and_then(|f| f.detected);
         let mut parts = vec![match self.intype {
-            0 => "type: auto".to_string(),
-            t if detected == Some(t) => format!("type: {} (detected)", TYPES[t]),
-            t => format!("type: {}", TYPES[t]),
+            None => "type: auto".to_string(),
+            Some(t) if detected == Some(t) => format!("type: {} (detected)", t.name()),
+            Some(t) => format!("type: {}", t.name()),
         }];
         let flags = [
             (self.flags.verify, "verify"),
@@ -1073,16 +1063,21 @@ impl HactoolGui {
     }
 
     fn render_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let detected = self.file.as_ref().map(|f| f.detected);
-        let types = TYPES.iter().enumerate().map(|(i, t)| {
-            chip(("type", i), t, self.intype == i)
-                .when(detected == Some(i) && i != 0 && self.intype != i, |c| {
-                    c.border_dashed().border_color(rgb(theme::ACCENT))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.intype = i;
-                    cx.notify();
-                }))
+        let detected = self.file.as_ref().and_then(|f| f.detected);
+        let choices = std::iter::once(None).chain(FileType::ALL.map(Some));
+        let types = choices.enumerate().map(|(i, ty)| {
+            chip(
+                ("type", i),
+                ty.map_or("auto", FileType::name),
+                self.intype == ty,
+            )
+            .when(ty.is_some() && detected == ty && self.intype != ty, |c| {
+                c.border_dashed().border_color(rgb(theme::ACCENT))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.intype = ty;
+                cx.notify();
+            }))
         });
 
         macro_rules! flag {
@@ -1136,16 +1131,17 @@ impl HactoolGui {
     }
 
     fn keys_hint(&self, keys: &str) -> Option<(u32, SharedString)> {
-        let format = self.format();
-        let keyless = format.filter(|f| inspects_without_keys(f));
+        let keyless = self
+            .resolved_type()
+            .filter(|t| t.inspects_without_keys())
+            .map(|t| t.name().to_uppercase());
         if self.inputs.missing_keyset {
-            let text = match (format, keyless) {
-                (_, Some(f)) => format!(
-                    "Keyset file not found · Extract is blocked, but {} can be inspected without keys",
-                    f.to_uppercase()
+            let text = match (&keyless, &self.file) {
+                (Some(f), _) => format!(
+                    "Keyset file not found · Extract is blocked, but {f} can be inspected without keys"
                 ),
-                (Some(_), None) => "Keyset file not found · Inspect and Extract are blocked".into(),
-                (None, _) => "Keyset file not found".into(),
+                (None, Some(_)) => "Keyset file not found · Inspect and Extract are blocked".into(),
+                (None, None) => "Keyset file not found".into(),
             };
             return Some((theme::ERR, text.into()));
         }
@@ -1153,7 +1149,7 @@ impl HactoolGui {
             return Some(match keyless {
                 Some(f) => (
                     theme::SUBTLE,
-                    format!("No keyset needed to inspect {}", f.to_uppercase()).into(),
+                    format!("No keyset needed to inspect {f}").into(),
                 ),
                 None => (
                     theme::WARN,
