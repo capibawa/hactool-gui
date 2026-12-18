@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gpui::{
     Along, AnyView, App, Axis, Context, Div, ElementId, Pixels, ScrollHandle, SharedString,
@@ -246,6 +247,20 @@ pub fn count(n: usize, noun: &str) -> String {
     }
 }
 
+/// "4.2s" under a minute, then "12m 05s", then "1h 02m".
+pub fn duration(d: Duration) -> String {
+    let tenths = (d.as_millis() + 50) / 100;
+    if tenths < 600 {
+        return format!("{}.{}s", tenths / 10, tenths % 10);
+    }
+    let secs = (d.as_millis() + 500) / 1000;
+    if secs < 3600 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {:02}m", secs / 3600, secs / 60 % 60)
+    }
+}
+
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut size = bytes as f64;
@@ -276,6 +291,14 @@ mod tests {
         assert_eq!(count(1, "line"), "1 line");
         assert_eq!(count(0, "file"), "0 files");
         assert_eq!(count(12, "file"), "12 files");
+    }
+
+    #[test]
+    fn formats_durations_by_magnitude() {
+        assert_eq!(duration(Duration::from_millis(4_240)), "4.2s");
+        assert_eq!(duration(Duration::from_millis(59_960)), "1m 00s");
+        assert_eq!(duration(Duration::from_secs(754)), "12m 34s");
+        assert_eq!(duration(Duration::from_secs(3_725)), "1h 02m");
     }
 
     #[test]

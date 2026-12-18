@@ -613,24 +613,23 @@ impl HactoolGui {
     }
 
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let secs = |d: Duration| format!("{:.1}s", d.as_secs_f32());
         let (color, text) = match &self.status {
             Status::Idle => (theme::MUTED, "Ready".to_string()),
             Status::Running(active) => (
                 theme::ACCENT,
-                format!("Running… {}", secs(active.start.elapsed())),
+                format!("Running… {}", ui::duration(active.start.elapsed())),
             ),
             Status::Finished {
                 elapsed, outcome, ..
             } => match outcome {
-                Outcome::Ok => (theme::OK, format!("Finished in {}", secs(*elapsed))),
+                Outcome::Ok => (theme::OK, format!("Finished in {}", ui::duration(*elapsed))),
                 Outcome::Errors(1) => (
                     theme::WARN,
-                    format!("Finished with 1 error in {}", secs(*elapsed)),
+                    format!("Finished with 1 error in {}", ui::duration(*elapsed)),
                 ),
                 Outcome::Errors(n) => (
                     theme::WARN,
-                    format!("Finished with {n} errors in {}", secs(*elapsed)),
+                    format!("Finished with {n} errors in {}", ui::duration(*elapsed)),
                 ),
                 Outcome::Failed(Some(code)) => {
                     (theme::ERR, format!("Failed with exit code {code}"))
