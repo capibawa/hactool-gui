@@ -114,12 +114,15 @@ impl HactoolGui {
             })
             .child(
                 div()
+                    .id("results-note")
                     .flex_1()
                     .min_w_0()
                     .px_2()
                     .truncate()
                     .text_size(px(ui::SMALL_TEXT))
                     .text_color(rgb(theme::MUTED))
+                    // In full, for when a narrow window cuts it off.
+                    .when(!detail.is_empty(), |d| d.tooltip(tooltip(detail.clone())))
                     .child(detail),
             )
             .child(
@@ -217,10 +220,10 @@ impl HactoolGui {
 
         let query = self.filter.read(cx).text();
         let has_verification = self.summary.files.iter().any(|f| f.verification.is_some());
-        let sort_label = match self.size_order {
-            SizeOrder::Listed => "Size",
-            SizeOrder::Largest => "Size ↓",
-            SizeOrder::Smallest => "Size ↑",
+        let (sort_label, sort_hint) = match self.size_order {
+            SizeOrder::Listed => ("Size ↕", "In hactool's order; click to sort largest first"),
+            SizeOrder::Largest => ("Size ↓", "Largest first; click for smallest first"),
+            SizeOrder::Smallest => ("Size ↑", "Smallest first; click for hactool's order"),
         };
 
         let metadata = if self.compact {
@@ -280,7 +283,8 @@ impl HactoolGui {
                 .when(self.size_order != SizeOrder::Listed, |d| {
                     d.text_color(rgb(theme::ACCENT))
                 })
-                .hover(|s| s.text_color(rgb(theme::TEXT))),
+                .hover(|s| s.text_color(rgb(theme::TEXT)).bg(rgb(theme::FIELD)))
+                .tooltip(tooltip(sort_hint)),
         )
         .child(sort_label)
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
