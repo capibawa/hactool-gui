@@ -50,10 +50,12 @@ fn run_hactool(args: impl Iterator<Item = String>) -> ! {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == runner::HACTOOL_FLAG) {
-        run_hactool(args.skip(1));
+        run_hactool(std::env::args().skip(2));
     }
+    // A file to open, e.g. from "Open with".
+    let initial = args.next().map(std::path::PathBuf::from);
 
     application().run(|cx: &mut App| {
         input::bind_keys(cx);
@@ -70,7 +72,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
-                let view = cx.new(|cx| app::HactoolGui::new(window, cx));
+                let view = cx.new(|cx| app::HactoolGui::new(window, initial, cx));
                 window.focus(&view.focus_handle(cx), cx);
                 view
             },

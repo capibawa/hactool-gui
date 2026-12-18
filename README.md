@@ -20,7 +20,7 @@ The builds aren't signed, so your OS may warn you the first time:
 
 ## Usage
 
-1. Drop a file on the window, click the file area to browse, or paste a path with Ctrl+V.
+1. Drop a file on the window, click the file area to browse, or paste a path with Ctrl+V. You can also pass a file as the first argument, which lets you use the app with **Open with** on Windows and Linux.
 2. Set your keyset. `~/.switch/prod.keys` is used if it exists. Your choice is remembered.
 3. Click **Inspect** or **Extract**.
 

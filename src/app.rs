@@ -212,7 +212,7 @@ pub struct HactoolGui {
 }
 
 impl HactoolGui {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let keys = config::load_keys();
         let keys = cx.new(|cx| TextInput::new(cx, "path to prod.keys", keys));
         let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
@@ -267,6 +267,9 @@ impl HactoolGui {
             _subscriptions: subscriptions,
         };
         this.check_inputs(cx);
+        if let Some(path) = initial {
+            this.open_path(&path, cx);
+        }
         this
     }
 
