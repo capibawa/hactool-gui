@@ -28,6 +28,9 @@ impl HactoolGui {
     pub(super) fn options_alert(&self) -> Option<(u32, &'static str)> {
         if self.inputs.invalid_title_key {
             Some((theme::ERR, "invalid title key"))
+        } else if self.file.is_some() && self.resolved_type().is_none() {
+            // hactool's default.
+            Some((theme::WARN, "type not detected, so hactool assumes nca"))
         } else {
             None
         }
@@ -35,11 +38,14 @@ impl HactoolGui {
 
     pub(super) fn options_summary(&self, cx: &App) -> String {
         let detected = self.file.as_ref().and_then(|f| f.detected);
-        let mut parts = vec![match self.intype {
-            None => "type: auto".to_string(),
-            Some(t) if detected == Some(t) => format!("type: {} (detected)", t.name()),
-            Some(t) => format!("type: {}", t.name()),
-        }];
+        let mut parts = Vec::new();
+        match self.intype {
+            // Said by the alert instead.
+            None if self.file.is_some() && detected.is_none() => {}
+            None => parts.push("type: auto".to_string()),
+            Some(t) if detected == Some(t) => parts.push(format!("type: {} (detected)", t.name())),
+            Some(t) => parts.push(format!("type: {}", t.name())),
+        }
         let flags = [
             (self.flags.verify, "verify"),
             (self.flags.raw, "raw"),
