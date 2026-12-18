@@ -586,6 +586,16 @@ impl HactoolGui {
                     created_out = prepared.created;
                 }
                 Ok(None) => {
+                    // Extract again while the choice is up would otherwise change nothing.
+                    if self.occupied.as_ref().is_some_and(|o| o.path == requested) {
+                        self.show_notice(
+                            format!(
+                                "{} isn't empty; choose an option beside it, or Cancel",
+                                file_name(&requested)
+                            ),
+                            cx,
+                        );
+                    }
                     self.occupied = Some(Occupied {
                         sibling: output::next_sibling(&requested),
                         path: requested,

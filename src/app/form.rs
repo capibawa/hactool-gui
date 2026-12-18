@@ -450,9 +450,19 @@ impl HactoolGui {
                 )
             })
             .child(
-                button("reuse", "Extract here anyway", ButtonStyle::Ghost, true).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                button("reuse", "Extract here anyway", ButtonStyle::Ghost, true)
+                    .tooltip(tooltip(
+                        "Keeps the files already there, but overwrites any with the same names",
+                    ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.start(true, Destination::Reuse, cx)
+                    })),
+            )
+            .child(
+                button("cancel-occupied", "Cancel", ButtonStyle::Ghost, true).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.occupied = None;
+                        cx.notify();
                     }),
                 ),
             )
