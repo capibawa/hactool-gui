@@ -22,7 +22,7 @@ impl HactoolGui {
             TicketNote::Unreadable(msg) => Some((theme::ERR, msg.clone())),
             TicketNote::Ambiguous(n) if current.is_empty() => Some((
                 theme::WARN,
-                format!("{n} tickets in this folder; browse to pick one").into(),
+                format!("{n} tickets in this folder; pick one with Load ticket").into(),
             )),
             _ => None,
         }
@@ -175,6 +175,7 @@ impl HactoolGui {
         name: &'static str,
         input: &Entity<TextInput>,
         hint: Option<(u32, SharedString)>,
+        browse_label: &'static str,
         on_browse: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -190,7 +191,7 @@ impl HactoolGui {
                     .child(label(name))
                     .child(input.clone())
                     .child(
-                        button(name, "Browse", ButtonStyle::Secondary, true).on_click(
+                        button(name, browse_label, ButtonStyle::Secondary, true).on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| on_browse(this, cx)),
                         ),
                     ),
@@ -352,7 +353,16 @@ impl HactoolGui {
                 "Title key",
                 &self.titlekey,
                 self.ticket_hint(cx),
-                |this, cx| this.pick_path(false, |this, path, cx| this.use_ticket(&path, cx), cx),
+                // It reads the key from a ticket rather than taking a path.
+                "Load ticket",
+                |this, cx| {
+                    this.pick_path(
+                        false,
+                        "Use ticket",
+                        |this, path, cx| this.use_ticket(&path, cx),
+                        cx,
+                    )
+                },
                 cx,
             )));
 

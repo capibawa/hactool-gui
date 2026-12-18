@@ -511,9 +511,11 @@ impl HactoolGui {
         cx.notify();
     }
 
+    /// Asks for a file, or a folder when `directory`; `ok_label` names what the pick is for.
     fn pick_path(
         &self,
         directory: bool,
+        ok_label: &'static str,
         on_pick: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -521,7 +523,7 @@ impl HactoolGui {
             files: !directory,
             directories: directory,
             multiple: false,
-            prompt: None,
+            prompt: Some(ok_label.into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -543,6 +545,7 @@ impl HactoolGui {
         if !self.busy(cx) {
             self.pick_path(
                 false,
+                "Open",
                 |this, path, cx| {
                     this.set_file(&path, cx);
                 },
@@ -551,9 +554,16 @@ impl HactoolGui {
         }
     }
 
-    fn browse_into(&mut self, input: Entity<TextInput>, directory: bool, cx: &mut Context<Self>) {
+    fn browse_into(
+        &mut self,
+        input: Entity<TextInput>,
+        directory: bool,
+        ok_label: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.pick_path(
             directory,
+            ok_label,
             move |_, path, cx| input.update(cx, |i, cx| i.set_text(path.display().to_string(), cx)),
             cx,
         );
@@ -1185,7 +1195,8 @@ impl Render for HactoolGui {
                         "Output",
                         &self.out,
                         None,
-                        |this, cx| this.browse_into(this.out.clone(), true, cx),
+                        "Browse",
+                        |this, cx| this.browse_into(this.out.clone(), true, "Extract here", cx),
                         cx,
                     ))
                     .children(occupied)
@@ -1193,7 +1204,8 @@ impl Render for HactoolGui {
                         "Keyset",
                         &self.keys,
                         keys_hint,
-                        |this, cx| this.browse_into(this.keys.clone(), false, cx),
+                        "Browse",
+                        |this, cx| this.browse_into(this.keys.clone(), false, "Use keyset", cx),
                         cx,
                     ))
                     .child(self.render_toolbar(cx))
