@@ -100,9 +100,13 @@ impl HactoolGui {
                     .when(!self.compact, |d| {
                         d.child(
                             div()
+                                .text_center()
                                 .text_size(px(ui::SMALL_TEXT))
                                 .text_color(rgb(theme::MUTED))
-                                .child("NSP · XCI · NCA · RomFS · KIP · NSO · save · package1/2"),
+                                .child(
+                                    "NSP · XCI · NCA · RomFS · HFS0 · NPDM · KIP1 · INI1 · NSO0 · \
+                                     NAX0 · Save · Package1/2 · BOOT0",
+                                ),
                         )
                     }),
             );

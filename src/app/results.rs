@@ -3,13 +3,21 @@ use super::*;
 impl HactoolGui {
     pub(super) fn render_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.log.is_empty() {
-            let shortcuts = [
-                (format!("{MOD_KEY}+O"), "open a file"),
-                (format!("{MOD_KEY}+V"), "paste a file path"),
-                (format!("{MOD_KEY}+I"), "inspect contents"),
-                (format!("{MOD_KEY}+E"), "extract"),
-                ("Esc".into(), "stop"),
+            let mut shortcuts = vec![
+                (format!("{MOD_KEY}+O"), "open a file".to_string()),
+                (format!("{MOD_KEY}+V"), "paste a file path".into()),
+                (format!("{MOD_KEY}+I"), "inspect contents".into()),
+                (
+                    format!("{MOD_KEY}+E"),
+                    format!("extract (or {MOD_KEY}+Enter)"),
+                ),
+                ("Esc".into(), "stop (twice while extracting)".into()),
             ];
+            // Those for results, which a short window has no room to list.
+            if !self.compact {
+                shortcuts.push((format!("{MOD_KEY}+F"), "filter the results".into()));
+                shortcuts.push((format!("{MOD_KEY}+L"), "clear the results".into()));
+            }
             return panel()
                 .min_h(px(RESULTS_MIN_H))
                 .flex()
