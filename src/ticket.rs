@@ -1,5 +1,6 @@
 // Title keys from Switch tickets (.tik).
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub enum TitleKey {
@@ -10,7 +11,11 @@ pub enum TitleKey {
 }
 
 pub fn read(path: &Path) -> Result<TitleKey, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    // The header ends by 0x382; don't load a large file picked by mistake.
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(0x400).read_to_end(&mut data))
+        .map_err(|e| e.to_string())?;
     let sig_type = data
         .get(..4)
         .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
