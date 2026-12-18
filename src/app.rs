@@ -181,6 +181,10 @@ pub struct HactoolGui {
     /// Indices into `summary.files`, filtered and sorted.
     visible_files: Vec<usize>,
     log: Vec<LogLine>,
+    log_filter: Entity<TextInput>,
+    problems_only: bool,
+    /// Indices into `log` that pass the log filter; `None` when nothing is filtered out.
+    visible_log: Option<Vec<usize>>,
     log_scroll: UniformListScrollHandle,
     /// Log line the user jumped to.
     highlight: Option<usize>,
@@ -200,11 +204,13 @@ impl HactoolGui {
         let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
         let titlekey = cx.new(|cx| TextInput::new(cx, "32 hex digits, for Rights ID titles", ""));
         let filter = cx.new(|cx| TextInput::new(cx, "Filter by name or extension, e.g. .nca", ""));
+        let log_filter = cx.new(|cx| TextInput::new(cx, "Filter lines", ""));
         let subscriptions = vec![
             cx.observe(&keys, |this, _, cx| this.check_inputs(cx)),
             cx.observe(&titlekey, |this, _, cx| this.check_inputs(cx)),
             cx.observe(&out, |_, _, cx| cx.notify()),
             cx.observe(&filter, |this, _, cx| this.refilter(cx)),
+            cx.observe(&log_filter, |this, _, cx| this.refilter_log(cx)),
             // The keyset may have been created or moved while the window was in the background.
             cx.observe_window_activation(window, |this, _, cx| this.check_inputs(cx)),
             // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
@@ -230,6 +236,9 @@ impl HactoolGui {
             size_order: SizeOrder::Listed,
             visible_files: Vec::new(),
             log: Vec::new(),
+            log_filter,
+            problems_only: false,
+            visible_log: None,
             log_scroll: UniformListScrollHandle::new(),
             highlight: None,
             copied: None,
@@ -254,6 +263,36 @@ impl HactoolGui {
             self.size_order,
         );
         cx.notify();
+    }
+
+    fn refilter_log(&mut self, cx: &mut Context<Self>) {
+        let query = self.log_filter.read(cx).text().to_lowercase();
+        self.visible_log = (self.problems_only || !query.is_empty()).then(|| {
+            (0..self.log.len())
+                .filter(|&i| {
+                    let line = &self.log[i];
+                    (!self.problems_only || matches!(line.kind, LineKind::Warn | LineKind::Err))
+                        && (query.is_empty() || line.text.to_lowercase().contains(&query))
+                })
+                .collect()
+        });
+        cx.notify();
+    }
+
+    fn clear_log_filter(&mut self, cx: &mut Context<Self>) {
+        self.problems_only = false;
+        self.log_filter.update(cx, |i, cx| i.set_text("", cx));
+        self.refilter_log(cx);
+    }
+
+    /// Rows shown in the log view.
+    fn log_rows(&self) -> usize {
+        self.visible_log.as_ref().map_or(self.log.len(), Vec::len)
+    }
+
+    /// The `log` index shown at `row`.
+    fn log_index(&self, row: usize) -> usize {
+        self.visible_log.as_ref().map_or(row, |v| v[row])
     }
 
     fn running(&self) -> bool {
@@ -452,6 +491,7 @@ impl HactoolGui {
                     self.push(
                         LineKind::Err,
                         format!("Can't prepare {}: {e}", requested.display()),
+                        cx,
                     );
                     self.status = Status::failed(&self.log);
                     return;
@@ -479,12 +519,12 @@ impl HactoolGui {
             },
             flags: self.flags,
         });
-        self.push(LineKind::Cmd, display_command(&args));
+        self.push(LineKind::Cmd, display_command(&args), cx);
 
         let job = match Job::spawn(&args, out.as_deref()) {
             Ok(job) => job,
             Err(e) => {
-                self.push(LineKind::Err, format!("Failed to start hactool: {e}"));
+                self.push(LineKind::Err, format!("Failed to start hactool: {e}"), cx);
                 self.status = Status::failed(&self.log);
                 return;
             }
@@ -518,7 +558,10 @@ impl HactoolGui {
         let lines = active.job.take_lines();
         if !lines.is_empty() {
             let follow = self.log_at_bottom();
-            self.log.extend(lines);
+            for line in lines {
+                self.append(line);
+            }
+            self.refilter_log(cx);
             if follow {
                 self.jump_to_latest();
             }
@@ -530,7 +573,12 @@ impl HactoolGui {
         let Status::Running(active) = std::mem::replace(&mut self.status, Status::Idle) else {
             unreachable!()
         };
-        let errors = self.log.iter().filter(|l| l.kind == LineKind::Err).count();
+        let errors: usize = self
+            .log
+            .iter()
+            .filter(|l| l.kind == LineKind::Err)
+            .map(|l| l.repeats)
+            .sum();
         let outcome = match result {
             _ if active.stopping => Outcome::Stopped,
             Ok(s) if s.success() && errors == 0 => Outcome::Ok,
@@ -568,12 +616,14 @@ impl HactoolGui {
     }
 
     fn jump_to_latest(&mut self) {
-        if let Some(last) = self.log.len().checked_sub(1) {
+        if let Some(last) = self.log_rows().checked_sub(1) {
             self.log_scroll.scroll_to_item(last, ScrollStrategy::Bottom);
         }
     }
 
     fn show_log_line(&mut self, ix: usize, cx: &mut Context<Self>) {
+        // Rows are log indices only when unfiltered.
+        self.clear_log_filter(cx);
         self.view = View::Log;
         self.highlight = Some(ix);
         self.log_scroll
@@ -591,6 +641,7 @@ impl HactoolGui {
         self.copied = None;
         self.filter.update(cx, |i, cx| i.set_text("", cx));
         self.refilter(cx);
+        self.clear_log_filter(cx);
     }
 
     fn stop(&mut self) {
@@ -607,11 +658,22 @@ impl HactoolGui {
         }
     }
 
-    fn push(&mut self, kind: LineKind, text: impl Into<SharedString>) {
-        self.log.push(LogLine {
-            text: text.into(),
-            kind,
-        });
+    fn push(&mut self, kind: LineKind, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.append(LogLine::new(kind, text));
+        self.refilter_log(cx);
+    }
+
+    /// Folds a warning or error into the previous line when it repeats it.
+    fn append(&mut self, line: LogLine) {
+        if matches!(line.kind, LineKind::Warn | LineKind::Err)
+            && let Some(last) = self.log.last_mut()
+            && last.kind == line.kind
+            && last.text == line.text
+        {
+            last.repeats += line.repeats;
+        } else {
+            self.log.push(line);
+        }
     }
 
     fn copy(&mut self, id: impl Into<SharedString>, text: String, cx: &mut Context<Self>) {
@@ -636,7 +698,9 @@ impl HactoolGui {
     fn copy_view(&mut self, cx: &mut Context<Self>) {
         let text = match self.view {
             View::Log => {
-                let lines: Vec<&str> = self.log.iter().map(|l| l.text.as_ref()).collect();
+                let lines: Vec<String> = (0..self.log_rows())
+                    .map(|row| self.log[self.log_index(row)].copy_text())
+                    .collect();
                 lines.join("\n")
             }
             View::Summary => {
@@ -1093,6 +1157,9 @@ impl HactoolGui {
                 self.summary.files.len()
             ),
             View::Summary => String::new(),
+            View::Log if self.visible_log.is_some() => {
+                format!("{} of {} lines", self.log_rows(), self.log.len())
+            }
             View::Log => format!("{} lines", self.log.len()),
         };
         let copy_label = match self.view {
@@ -1384,55 +1451,101 @@ impl HactoolGui {
     }
 
     fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.log_rows();
+        let filtered = self.visible_log.is_some();
         // The list sizes its scroll width from one line. Bytes approximate the monospace width.
-        let widest = (0..self.log.len()).max_by_key(|&i| self.log[i].text.len());
+        let widest = (0..rows).max_by_key(|&row| self.log[self.log_index(row)].text.len());
+
+        let filter = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(self.log_filter.clone())
+            .child(
+                chip("problems-only", "Warnings & errors", self.problems_only).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.problems_only = !this.problems_only;
+                        this.refilter_log(cx);
+                    }),
+                ),
+            )
+            .when(filtered, |d| {
+                d.child(
+                    button("clear-log-filter", "Clear filter", ButtonStyle::Ghost, true).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.clear_log_filter(cx)),
+                    ),
+                )
+            });
+
+        let lines = if rows == 0 {
+            div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(theme::SUBTLE))
+                .child("No lines match")
+                .into_any_element()
+        } else {
+            uniform_list(
+                "log",
+                rows,
+                cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                    range
+                        .map(|row| {
+                            let ix = this.log_index(row);
+                            let line = &this.log[ix];
+                            let color = match line.kind {
+                                LineKind::Cmd => theme::ACCENT,
+                                LineKind::Out => theme::TEXT,
+                                LineKind::Warn => theme::WARN,
+                                LineKind::Err => theme::ERR,
+                            };
+                            div()
+                                .h(px(18.))
+                                .flex()
+                                .gap_2()
+                                .px_1()
+                                .whitespace_nowrap()
+                                .text_color(rgb(color))
+                                .when(this.highlight == Some(ix), |d| d.bg(rgb(theme::HOVER)))
+                                .child(line.text.clone())
+                                .when(line.repeats > 1, |d| {
+                                    d.child(
+                                        div()
+                                            .text_color(rgb(theme::MUTED))
+                                            .child(format!("×{}", line.repeats)),
+                                    )
+                                })
+                        })
+                        .collect()
+                }),
+            )
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .with_width_from_item(widest)
+            .track_scroll(&self.log_scroll)
+            .size_full()
+            .into_any_element()
+        };
+
         panel()
             .relative()
+            .flex()
+            .flex_col()
+            .gap_2()
             .p_2()
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .child(filter)
             .child(
                 div()
-                    .size_full()
+                    .flex_1()
+                    .min_h_0()
                     .font_family(theme::MONO_FONT)
                     .text_size(px(12.))
-                    .child(
-                        uniform_list(
-                            "log",
-                            self.log.len(),
-                            cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                                let start = range.start;
-                                this.log[range]
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(offset, line)| {
-                                        let color = match line.kind {
-                                            LineKind::Cmd => theme::ACCENT,
-                                            LineKind::Out => theme::TEXT,
-                                            LineKind::Warn => theme::WARN,
-                                            LineKind::Err => theme::ERR,
-                                        };
-                                        div()
-                                            .h(px(18.))
-                                            .px_1()
-                                            .whitespace_nowrap()
-                                            .text_color(rgb(color))
-                                            .when(this.highlight == Some(start + offset), |d| {
-                                                d.bg(rgb(theme::HOVER))
-                                            })
-                                            .child(line.text.clone())
-                                    })
-                                    .collect()
-                            }),
-                        )
-                        .with_horizontal_sizing_behavior(
-                            ListHorizontalSizingBehavior::Unconstrained,
-                        )
-                        .with_width_from_item(widest)
-                        .track_scroll(&self.log_scroll)
-                        .size_full(),
-                    ),
+                    .child(lines),
             )
-            .when(!self.log_at_bottom(), |d| {
+            .when(rows > 0 && !self.log_at_bottom(), |d| {
                 d.child(
                     div().absolute().bottom(px(10.)).right(px(16.)).child(
                         button(
@@ -1631,9 +1744,12 @@ impl Render for HactoolGui {
             .on_action(cx.listener(|this, _: &ClearLog, _, cx| this.clear_log(cx)))
             .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
             .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {
-                if this.view == View::Summary && !this.summary.files.is_empty() {
-                    window.focus(&this.filter.focus_handle(cx), cx);
-                }
+                let input = match this.view {
+                    View::Summary if !this.summary.files.is_empty() => &this.filter,
+                    View::Log if !this.log.is_empty() => &this.log_filter,
+                    _ => return,
+                };
+                window.focus(&input.focus_handle(cx), cx);
             }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| {
                 ui::set_keyboard_focus(true);

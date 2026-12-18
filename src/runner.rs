@@ -83,6 +83,26 @@ pub enum LineKind {
 pub struct LogLine {
     pub text: SharedString,
     pub kind: LineKind,
+    /// How many consecutive identical lines this one stands for.
+    pub repeats: usize,
+}
+
+impl LogLine {
+    pub fn new(kind: LineKind, text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            kind,
+            repeats: 1,
+        }
+    }
+
+    /// The text as copied, with the repeat count.
+    pub fn copy_text(&self) -> String {
+        match self.repeats {
+            1 => self.text.to_string(),
+            n => format!("{} (×{n})", self.text),
+        }
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -276,10 +296,7 @@ fn pump(
             } else {
                 LineKind::Out
             };
-            lines.lock().unwrap().push(LogLine {
-                text: text.into(),
-                kind,
-            });
+            lines.lock().unwrap().push(LogLine::new(kind, text));
         }
         closed.fetch_add(1, Ordering::SeqCst);
     });
