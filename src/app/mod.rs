@@ -529,6 +529,14 @@ impl HactoolGui {
             }
             match output::prepare(&requested, destination) {
                 Ok(Some(prepared)) => {
+                    if matches!(destination, Destination::Sibling) {
+                        // So the field names where the files went, and the next run checks it.
+                        let shown = prepared.path.display().to_string();
+                        if self.auto_out.as_ref() == Some(&requested.display().to_string()) {
+                            self.auto_out = Some(shown.clone());
+                        }
+                        self.out.update(cx, |i, cx| i.set_text(shown, cx));
+                    }
                     out = Some(prepared.path);
                     created_out = prepared.created;
                 }
