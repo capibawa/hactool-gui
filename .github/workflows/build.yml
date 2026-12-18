@@ -35,9 +35,17 @@ jobs:
             libvulkan-dev
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
 
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+
+      - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo build --release --locked
+      - run: cargo test --release --locked
 
       - name: Test bundled hactool
         shell: bash
