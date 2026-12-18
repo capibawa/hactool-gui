@@ -1,8 +1,8 @@
 // Links the vendored hactool in; its `main` becomes `hactool_main`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn c_files(dir: &Path) -> Vec<std::path::PathBuf> {
+fn c_files(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e} (run `git submodule update --init`)", dir.display()))
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -10,6 +10,21 @@ fn c_files(dir: &Path) -> Vec<std::path::PathBuf> {
         .collect();
     files.sort();
     files
+}
+
+/// Copies `file` into `out` with `edits` applied, failing loudly if upstream changed.
+fn patch(root: &Path, out: &Path, file: &str, edits: &[(&str, &str)]) -> PathBuf {
+    let mut text = std::fs::read_to_string(root.join(file)).unwrap();
+    for (from, to) in edits {
+        assert!(
+            text.matches(from).count() == 1,
+            "{file} changed upstream; update the patch for `{from}`"
+        );
+        text = text.replace(from, to);
+    }
+    let path = out.join(file);
+    std::fs::write(&path, text).unwrap();
+    path
 }
 
 fn main() {
@@ -24,25 +39,37 @@ fn main() {
         .warnings(false)
         .compile("mbedtls");
 
-    // MSVC lacks VLAs.
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let vla = "init_info[ivfc->num_levels]";
-    let save = std::fs::read_to_string(root.join("save.c")).unwrap();
-    assert!(
-        save.contains(vla),
-        "save.c changed upstream; update the VLA patch"
-    );
-    let patched_save = out.join("save.c");
-    std::fs::write(
-        &patched_save,
-        save.replace(vla, "init_info[IVFC_MAX_LEVEL]"),
-    )
-    .unwrap();
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let patched = [
+        // MSVC lacks VLAs.
+        patch(
+            root,
+            &out,
+            "save.c",
+            &[("init_info[ivfc->num_levels]", "init_info[IVFC_MAX_LEVEL]")],
+        ),
+        // Open the input with wide, long-path-capable APIs; see compat/io.c.
+        patch(
+            root,
+            &out,
+            "main.c",
+            &[
+                (
+                    "int main(int argc, char **argv) {",
+                    "FILE *hactool_open_input(const char *path);\n\nint main(int argc, char **argv) {",
+                ),
+                (
+                    "fopen(input_name, \"rb\")",
+                    "hactool_open_input(input_name)",
+                ),
+            ],
+        ),
+    ];
 
     let mut sources = c_files(root);
-    sources.retain(|p| p.file_name().unwrap() != "save.c");
-    sources.push(patched_save);
-    sources.push("compat/stdout.c".into());
+    sources.retain(|p| !patched.iter().any(|q| q.file_name() == p.file_name()));
+    sources.extend(patched);
+    sources.push("compat/io.c".into());
 
     let mut hactool = cc::Build::new();
     hactool
