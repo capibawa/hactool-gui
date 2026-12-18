@@ -11,6 +11,13 @@ pub const CONTROL_H: f32 = 28.;
 const SMALL_H: f32 = 24.;
 const BUTTON_MIN_W: f32 = 84.;
 pub const RADIUS: f32 = 5.;
+/// Corner radius of cards and panels.
+pub const PANEL_RADIUS: f32 = 8.;
+/// Secondary text: hints, captions, column headers and the log.
+pub const SMALL_TEXT: f32 = 12.;
+const LABEL_W: f32 = 72.;
+/// Aligns content under a field's input, past its label and the row's gap.
+pub const FIELD_INDENT: f32 = LABEL_W + 8.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ButtonStyle {
@@ -58,7 +65,7 @@ pub fn button(
             base.h(px(SMALL_H))
                 .px(px(8.))
                 .text_color(rgb(theme::SUBTLE))
-                .text_size(px(12.)),
+                .text_size(px(SMALL_TEXT)),
             theme::HOVER,
         ),
     };
@@ -101,7 +108,7 @@ impl Render for Tooltip {
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::FIELD))
             .text_color(rgb(theme::TEXT))
-            .text_size(px(12.))
+            .text_size(px(SMALL_TEXT))
             .child(self.0.clone())
     }
 }
@@ -124,7 +131,7 @@ pub fn tab(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<
             .rounded(px(RADIUS))
             .border_1()
             .border_color(transparent_black())
-            .text_size(px(12.))
+            .text_size(px(SMALL_TEXT))
             .cursor_pointer()
             .map(|d| {
                 if on {
@@ -146,7 +153,7 @@ pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful
         .py(px(2.))
         .rounded(px(RADIUS))
         .border_1()
-        .text_size(px(12.))
+        .text_size(px(SMALL_TEXT))
         .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
         .bg(rgb(if on { theme::ACCENT_TINT } else { theme::PANEL }))
         .text_color(rgb(if on { theme::ACCENT } else { theme::SUBTLE }))
@@ -157,7 +164,7 @@ pub fn chip(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful
 
 pub fn label(text: &'static str) -> Div {
     div()
-        .w(px(72.))
+        .w(px(LABEL_W))
         .flex_none()
         .text_color(rgb(theme::SUBTLE))
         .child(text)

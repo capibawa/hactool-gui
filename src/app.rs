@@ -42,6 +42,11 @@ actions!(
 /// Window height below which the layout tightens.
 const COMPACT_HEIGHT: f32 = 560.;
 
+// File table columns, shared by the header and the rows.
+const SIZE_COL_W: f32 = 84.;
+const HASH_COL_W: f32 = 44.;
+const COPY_COL_W: f32 = 64.;
+
 const MOD_KEY: &str = if cfg!(target_os = "macos") {
     "Cmd"
 } else {
@@ -871,7 +876,7 @@ impl HactoolGui {
             .gap_3()
             .h(px(if self.compact { 44. } else { 72. }))
             .px_4()
-            .rounded(px(8.))
+            .rounded(px(ui::PANEL_RADIUS))
             .border_1()
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::PANEL))
@@ -894,7 +899,7 @@ impl HactoolGui {
                     .when(!self.compact, |d| {
                         d.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(ui::SMALL_TEXT))
                                 .text_color(rgb(theme::MUTED))
                                 .child("NSP · XCI · NCA · RomFS · KIP · NSO · save · package1/2"),
                         )
@@ -934,7 +939,7 @@ impl HactoolGui {
                         d.child(
                             div()
                                 .map(ui::single_line)
-                                .text_size(px(12.))
+                                .text_size(px(ui::SMALL_TEXT))
                                 .text_color(rgb(theme::MUTED))
                                 .child(file.dir.clone()),
                         )
@@ -984,8 +989,8 @@ impl HactoolGui {
             .when_some(hint, |d, (color, text)| {
                 d.child(
                     div()
-                        .pl(px(80.))
-                        .text_size(px(12.))
+                        .pl(px(ui::FIELD_INDENT))
+                        .text_size(px(ui::SMALL_TEXT))
                         .text_color(rgb(color))
                         .child(text),
                 )
@@ -1019,7 +1024,7 @@ impl HactoolGui {
             .child(
                 div()
                     .map(ui::single_line)
-                    .text_size(px(12.))
+                    .text_size(px(ui::SMALL_TEXT))
                     .text_color(rgb(theme::MUTED))
                     .child(self.options_summary(cx)),
             );
@@ -1098,7 +1103,7 @@ impl HactoolGui {
             .flex_col()
             .gap_2()
             .p_3()
-            .rounded(px(8.))
+            .rounded(px(ui::PANEL_RADIUS))
             .bg(rgb(theme::PANEL))
             .border_1()
             .border_color(rgb(theme::BORDER))
@@ -1168,7 +1173,7 @@ impl HactoolGui {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .when(!self.compact, |d| d.pl(px(80.)))
+            .when(!self.compact, |d| d.pl(px(ui::FIELD_INDENT)))
             .child(
                 div()
                     .id("occupied")
@@ -1216,7 +1221,7 @@ impl HactoolGui {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(px(ui::SMALL_TEXT))
                     .text_color(rgb(theme::MUTED))
                     .children(shortcuts.into_iter().map(|(keys, what)| {
                         div()
@@ -1285,7 +1290,12 @@ impl HactoolGui {
             .map(|d| {
                 if self.summary.is_empty() {
                     // A lone view is a heading, not a switch.
-                    d.child(div().px(px(11.)).text_size(px(12.)).child("Raw output"))
+                    d.child(
+                        div()
+                            .px(px(11.))
+                            .text_size(px(ui::SMALL_TEXT))
+                            .child("Raw output"),
+                    )
                 } else {
                     d.child(view_tab("view-summary", "Summary", View::Summary))
                         .child(view_tab("view-log", "Raw output", View::Log))
@@ -1297,7 +1307,7 @@ impl HactoolGui {
                     .min_w_0()
                     .px_2()
                     .map(ui::single_line)
-                    .text_size(px(12.))
+                    .text_size(px(ui::SMALL_TEXT))
                     .text_color(rgb(theme::MUTED))
                     .child(detail),
             )
@@ -1383,7 +1393,7 @@ impl HactoolGui {
                 .flex_none()
                 .px_1()
                 .map(ui::single_line)
-                .text_size(px(12.))
+                .text_size(px(ui::SMALL_TEXT))
                 .text_color(rgb(theme::SUBTLE))
                 .tooltip(tooltip(pairs.join("\n")))
                 .child(pairs.join(" · "))
@@ -1408,7 +1418,7 @@ impl HactoolGui {
         let sort = focusable(
             div()
                 .id("sort-size")
-                .w(px(84.))
+                .w(px(SIZE_COL_W))
                 .flex()
                 .flex_none()
                 .justify_end()
@@ -1416,7 +1426,7 @@ impl HactoolGui {
                 .rounded(px(ui::RADIUS))
                 .border_1()
                 .border_color(transparent_black())
-                .text_size(px(12.))
+                .text_size(px(ui::SMALL_TEXT))
                 .text_color(rgb(theme::MUTED))
                 .cursor_pointer()
                 .when(self.size_order != SizeOrder::Listed, |d| {
@@ -1456,14 +1466,14 @@ impl HactoolGui {
                 .px_1()
                 .border_b_1()
                 .border_color(rgb(theme::BORDER))
-                .text_size(px(12.))
+                .text_size(px(ui::SMALL_TEXT))
                 .text_color(rgb(theme::MUTED))
                 .child(div().flex_1().min_w_0().child("Path"))
                 .child(sort)
                 .when(has_verification, |d| {
-                    d.child(div().w(px(44.)).child("Hash"))
+                    d.child(div().w(px(HASH_COL_W)).child("Hash"))
                 })
-                .child(div().w(px(64.)));
+                .child(div().w(px(COPY_COL_W)));
             (filter, Some(header))
         };
 
@@ -1510,7 +1520,7 @@ impl HactoolGui {
                                 .child(path_cell(&file.path))
                                 .child(
                                     div()
-                                        .w(px(84.))
+                                        .w(px(SIZE_COL_W))
                                         .flex()
                                         .justify_end()
                                         .px_1()
@@ -1520,8 +1530,8 @@ impl HactoolGui {
                                 .when(has_verification, |d| {
                                     d.child(
                                         div()
-                                            .w(px(44.))
-                                            .text_size(px(12.))
+                                            .w(px(HASH_COL_W))
+                                            .text_size(px(ui::SMALL_TEXT))
                                             .text_color(rgb(match file.verification {
                                                 Some("GOOD") => theme::OK,
                                                 Some(_) => theme::ERR,
@@ -1531,7 +1541,7 @@ impl HactoolGui {
                                     )
                                 })
                                 .child(
-                                    div().w(px(64.)).flex().justify_end().child(
+                                    div().w(px(COPY_COL_W)).flex().justify_end().child(
                                         button(
                                             ("copy-path", i),
                                             this.copied_label(&copy_id, "Copy path"),
@@ -1711,7 +1721,7 @@ impl HactoolGui {
                     .flex_1()
                     .min_h_0()
                     .font_family(theme::MONO_FONT)
-                    .text_size(px(12.))
+                    .text_size(px(ui::SMALL_TEXT))
                     .child(lines)
                     .children(self.scrollbar(
                         "log-thumb",
@@ -1800,7 +1810,7 @@ impl HactoolGui {
             .border_t_1()
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::PANEL))
-            .text_size(px(12.))
+            .text_size(px(ui::SMALL_TEXT))
             .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
             .child(
                 div()
@@ -1868,7 +1878,7 @@ fn path_cell(path: &str) -> impl IntoElement {
         .flex_1()
         .min_w_0()
         .font_family(theme::MONO_FONT)
-        .text_size(px(12.))
+        .text_size(px(ui::SMALL_TEXT))
         .tooltip(tooltip(path.to_string()))
         .child(
             div()
@@ -1890,7 +1900,7 @@ fn panel() -> gpui::Div {
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(px(ui::PANEL_RADIUS))
         .bg(rgb(theme::PANEL))
         .border_1()
         .border_color(rgb(theme::BORDER))
