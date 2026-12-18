@@ -412,9 +412,10 @@ impl HactoolGui {
         self.running()
     }
 
-    fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+    /// Returns whether the file was opened.
+    fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         if self.busy(cx) {
-            return;
+            return false;
         }
         self.occupied = None;
         if self.notice.as_ref().is_some_and(|n| !n.error) {
@@ -441,6 +442,7 @@ impl HactoolGui {
         }
         self.scan_tickets(path, cx);
         cx.notify();
+        true
     }
 
     fn clear_file(&mut self, cx: &mut Context<Self>) {
@@ -539,7 +541,13 @@ impl HactoolGui {
 
     fn browse_file(&mut self, cx: &mut Context<Self>) {
         if !self.busy(cx) {
-            self.pick_path(false, |this, path, cx| this.set_file(&path, cx), cx);
+            self.pick_path(
+                false,
+                |this, path, cx| {
+                    this.set_file(&path, cx);
+                },
+                cx,
+            );
         }
     }
 
@@ -945,23 +953,54 @@ impl HactoolGui {
     }
 
     fn paste_path(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
-            self.show_notice("The clipboard has no text to open", cx);
-            return;
-        };
-        self.open_path(Path::new(text.trim().trim_matches('"')), cx);
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|c| c.text())
+            .unwrap_or_default();
+        // Explorer's "Copy as path" puts each in quotes, one per line.
+        let paths: Vec<PathBuf> = text
+            .lines()
+            .map(|line| line.trim().trim_matches('"'))
+            .filter(|line| !line.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        if paths.is_empty() {
+            self.show_notice("The clipboard has no path to open", cx);
+        } else {
+            self.open_paths(&paths, cx);
+        }
     }
 
-    /// Opens `path` if it's a file, else says why not.
-    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+    /// Opens the first file of `paths`, saying when others were skipped: one file is open at a
+    /// time.
+    fn open_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let Some(path) = paths.iter().find(|p| p.is_file()).or(paths.first()) else {
+            return;
+        };
+        if self.open_path(path, cx) && paths.len() > 1 {
+            self.show_notice(
+                format!(
+                    "Opened {} and skipped {}",
+                    file_name(path),
+                    ui::count(paths.len() - 1, "other item")
+                ),
+                cx,
+            );
+        }
+    }
+
+    /// Opens `path` if it's a file, else says why not. Returns whether it opened.
+    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         if path.is_file() {
-            self.set_file(path, cx);
-        } else if path.is_dir() {
+            return self.set_file(path, cx);
+        }
+        if path.is_dir() {
             self.show_notice("That's a folder; open a file inside it", cx);
         } else {
             let name = ellipsize(&path.display().to_string(), 60);
             self.show_notice(format!("No file at {name}"), cx);
         }
+        false
     }
 
     /// A passing message, such as why a paste was ignored.
@@ -1122,13 +1161,11 @@ impl Render for HactoolGui {
                 }
             }))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(theme::DROP_TARGET)))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                let paths = paths.paths();
-                let path = paths.iter().find(|p| p.is_file()).or(paths.first());
-                if let Some(path) = path {
-                    this.open_path(path, cx);
-                }
-            }))
+            .on_drop(
+                cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    this.open_paths(paths.paths(), cx)
+                }),
+            )
             .size_full()
             .flex()
             .flex_col()
