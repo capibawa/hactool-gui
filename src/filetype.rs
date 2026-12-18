@@ -87,6 +87,12 @@ impl FileType {
         matches!(self, Pfs0 | Hfs0 | Romfs | Npdm | Kip1 | Nso0 | Ini1)
     }
 
+    /// Whether extracting writes anything. hactool derives BOOT0's keys and prints them, which
+    /// Inspect already does.
+    pub fn extracts(self) -> bool {
+        self != Keygen
+    }
+
     /// By extension, then by well-known dump name, then by magic bytes.
     pub fn detect(path: &Path) -> Option<Self> {
         let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();

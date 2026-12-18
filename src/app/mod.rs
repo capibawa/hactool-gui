@@ -530,6 +530,8 @@ impl HactoolGui {
             Some("Open a file first")
         } else if self.running() {
             Some("hactool is already running")
+        } else if extract && self.resolved_type().is_some_and(|t| !t.extracts()) {
+            Some("BOOT0 has nothing to extract; Inspect shows the keys derived from it")
         } else if !self.inputs.allows(self.resolved_type(), extract) {
             Some(if self.inputs.missing_keyset {
                 "The keyset file wasn't found"

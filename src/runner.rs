@@ -128,7 +128,6 @@ pub fn build_args(req: &Request) -> Vec<String> {
             }
             Some(FileType::Nso0) => args.push(opt("uncompressed", out.join(format!("{stem}.nso")))),
             Some(FileType::Nax0) => args.push(opt("plaintext", out.join(format!("{stem}.dec")))),
-            Some(FileType::Keygen) => {}
             _ => args.push(opt("outdir", out.to_path_buf())),
         }
     }
