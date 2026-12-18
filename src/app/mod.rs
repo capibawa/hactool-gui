@@ -1,0 +1,950 @@
+mod form;
+mod results;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, ClickEvent, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    FontWeight, KeyBinding, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, PathPromptOptions, Pixels, ScrollHandle, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
+    transparent_black, uniform_list,
+};
+
+use crate::config;
+use crate::filetype::FileType;
+use crate::info::{self, SizeOrder, Summary};
+use crate::input::TextInput;
+use crate::output::{self, Destination};
+use crate::runner::{
+    Flags, Job, LineKind, LogLine, Request, build_args, display_command, first_error,
+};
+use crate::theme;
+use crate::ticket::{self, TitleKey};
+use crate::ui::{
+    self, ButtonStyle, button, chip, ellipsize, focusable, human_size, label, tab, tooltip,
+};
+use crate::validation::KeyInputs;
+
+actions!(
+    hactool_gui,
+    [
+        OpenFile,
+        RunInspect,
+        RunExtract,
+        Stop,
+        ClearLog,
+        FocusNext,
+        FocusPrev,
+        PastePath,
+        FocusFilter
+    ]
+);
+
+/// Window height below which the layout tightens.
+const COMPACT_HEIGHT: f32 = 560.;
+
+// File table columns, shared by the header and the rows.
+const SIZE_COL_W: f32 = 84.;
+const HASH_COL_W: f32 = 44.;
+const COPY_COL_W: f32 = 64.;
+
+const MOD_KEY: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
+pub fn bind_keys(cx: &mut App) {
+    let ctx = Some("HactoolGui");
+    cx.bind_keys([
+        KeyBinding::new(secondary!("o"), OpenFile, ctx),
+        KeyBinding::new(secondary!("i"), RunInspect, ctx),
+        KeyBinding::new(secondary!("e"), RunExtract, ctx),
+        KeyBinding::new(secondary!("enter"), RunExtract, ctx),
+        KeyBinding::new("escape", Stop, ctx),
+        KeyBinding::new(secondary!("l"), ClearLog, ctx),
+        KeyBinding::new("tab", FocusNext, ctx),
+        KeyBinding::new("shift-tab", FocusPrev, ctx),
+        KeyBinding::new(secondary!("v"), PastePath, ctx),
+        KeyBinding::new(secondary!("f"), FocusFilter, ctx),
+    ]);
+}
+
+struct SelectedFile {
+    path: PathBuf,
+    name: SharedString,
+    dir: SharedString,
+    ext: SharedString,
+    size: SharedString,
+    detected: Option<FileType>,
+}
+
+impl SelectedFile {
+    fn new(path: &Path) -> Self {
+        let lossy = |s: Option<&std::ffi::OsStr>| s.map(|s| s.to_string_lossy().to_string());
+        Self {
+            path: path.to_path_buf(),
+            name: lossy(path.file_name()).unwrap_or_default().into(),
+            dir: lossy(path.parent().map(Path::as_os_str))
+                .unwrap_or_default()
+                .into(),
+            ext: lossy(path.extension())
+                .map_or("FILE".into(), |e| e.to_uppercase())
+                .into(),
+            size: std::fs::metadata(path)
+                .map(|m| human_size(m.len()))
+                .unwrap_or_default()
+                .into(),
+            detected: FileType::detect(path),
+        }
+    }
+}
+
+enum Outcome {
+    Ok,
+    /// hactool can print errors yet exit 0.
+    Errors(usize),
+    Failed(Option<i32>),
+    Stopped,
+}
+
+struct ActiveJob {
+    job: Job,
+    start: Instant,
+    out: Option<PathBuf>,
+    /// Whether this run created `out`.
+    created_out: bool,
+    stopping: bool,
+}
+
+enum Status {
+    Idle,
+    Running(ActiveJob),
+    Finished {
+        elapsed: Duration,
+        outcome: Outcome,
+        out: Option<PathBuf>,
+        has_output: bool,
+        first_error: Option<usize>,
+    },
+}
+
+impl Status {
+    fn failed(log: &[LogLine]) -> Self {
+        Status::Finished {
+            elapsed: Duration::ZERO,
+            outcome: Outcome::Failed(None),
+            out: None,
+            has_output: false,
+            first_error: first_error(log),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Summary,
+    Log,
+}
+
+/// An output folder that already has files, awaiting the user's choice.
+struct Occupied {
+    path: PathBuf,
+    sibling: Option<PathBuf>,
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+/// A scrollbar thumb being dragged.
+struct ThumbDrag {
+    handle: ScrollHandle,
+    /// Where the pointer grabbed the thumb, from its top.
+    grab: Pixels,
+}
+
+/// What the last ticket lookup found.
+enum TicketNote {
+    None,
+    Found { key: String, file: SharedString },
+    Personalized(SharedString),
+    Ambiguous(usize),
+    Unreadable(SharedString),
+}
+
+pub struct HactoolGui {
+    focus_handle: FocusHandle,
+    file: Option<SelectedFile>,
+    keys: Entity<TextInput>,
+    out: Entity<TextInput>,
+    titlekey: Entity<TextInput>,
+    ticket: TicketNote,
+    /// Last auto-filled output dir.
+    auto_out: Option<String>,
+    occupied: Option<Occupied>,
+    /// `None` for auto.
+    intype: Option<FileType>,
+    flags: Flags,
+    show_options: bool,
+    summary: Summary,
+    view: View,
+    filter: Entity<TextInput>,
+    size_order: SizeOrder,
+    /// Indices into `summary.files`, filtered and sorted.
+    visible_files: Vec<usize>,
+    log: Vec<LogLine>,
+    log_filter: Entity<TextInput>,
+    problems_only: bool,
+    /// Indices into `log` that pass the log filter; `None` when nothing is filtered out.
+    visible_log: Option<Vec<usize>>,
+    log_scroll: UniformListScrollHandle,
+    files_scroll: UniformListScrollHandle,
+    rows_scroll: UniformListScrollHandle,
+    meta_scroll: ScrollHandle,
+    scroll_drag: Option<ThumbDrag>,
+    /// Log line the user jumped to.
+    highlight: Option<usize>,
+    /// Which copy button last succeeded, for feedback.
+    copied: Option<SharedString>,
+    /// Why the last paste or drop was ignored, shown briefly in the status bar.
+    notice: Option<SharedString>,
+    compact: bool,
+    /// What the window title was last set to.
+    window_title: SharedString,
+    status: Status,
+    /// Validity of the keyset and title key fields.
+    inputs: KeyInputs,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl HactoolGui {
+    pub fn new(window: &mut Window, initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let (keys, settings_error) = match config::saved_keys() {
+            Ok(saved) => (saved.unwrap_or_else(config::default_keys), None),
+            Err(e) => (config::default_keys(), Some(e)),
+        };
+        let keys = cx.new(|cx| TextInput::new(cx, "path to prod.keys", keys));
+        let out = cx.new(|cx| TextInput::new(cx, "where to extract to", ""));
+        let titlekey = cx.new(|cx| TextInput::new(cx, "32 hex digits, for Rights ID titles", ""));
+        let filter = cx.new(|cx| TextInput::new(cx, "Filter by name or extension, e.g. .nca", ""));
+        let log_filter = cx.new(|cx| TextInput::new(cx, "Filter lines", ""));
+        let subscriptions = vec![
+            cx.observe(&keys, |this, _, cx| this.check_inputs(cx)),
+            cx.observe(&titlekey, |this, _, cx| this.check_inputs(cx)),
+            cx.observe(&out, |_, _, cx| cx.notify()),
+            cx.observe(&filter, |this, _, cx| this.refilter(cx)),
+            cx.observe(&log_filter, |this, _, cx| this.refilter_log(cx)),
+            // The keyset may have been created or moved while the window was in the background.
+            cx.observe_window_activation(window, |this, _, cx| this.check_inputs(cx)),
+            // A focused button can vanish (e.g. once a run starts); keep shortcuts working.
+            cx.on_focus_lost(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx)
+            }),
+        ];
+        let mut this = Self {
+            focus_handle: cx.focus_handle(),
+            file: None,
+            keys,
+            out,
+            titlekey,
+            ticket: TicketNote::None,
+            auto_out: None,
+            occupied: None,
+            intype: None,
+            flags: Flags::default(),
+            show_options: false,
+            summary: Summary::default(),
+            view: View::Log,
+            filter,
+            size_order: SizeOrder::Listed,
+            visible_files: Vec::new(),
+            log: Vec::new(),
+            log_filter,
+            problems_only: false,
+            visible_log: None,
+            log_scroll: UniformListScrollHandle::new(),
+            files_scroll: UniformListScrollHandle::new(),
+            rows_scroll: UniformListScrollHandle::new(),
+            meta_scroll: ScrollHandle::new(),
+            scroll_drag: None,
+            highlight: None,
+            copied: None,
+            notice: None,
+            compact: false,
+            window_title: "hactool".into(),
+            status: Status::Idle,
+            inputs: KeyInputs::default(),
+            _subscriptions: subscriptions,
+        };
+        this.check_inputs(cx);
+        if let Some(e) = settings_error {
+            this.show_notice(format!("Couldn't read saved settings: {e}"), cx);
+        }
+        if let Some(path) = initial {
+            this.open_path(&path, cx);
+        }
+        this
+    }
+
+    fn check_inputs(&mut self, cx: &mut Context<Self>) {
+        self.inputs = KeyInputs::check(&self.keys.read(cx).text(), &self.titlekey.read(cx).text());
+        cx.notify();
+    }
+
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.visible_files = info::visible(
+            &self.summary.files,
+            &self.filter.read(cx).text(),
+            self.size_order,
+        );
+        cx.notify();
+    }
+
+    fn refilter_log(&mut self, cx: &mut Context<Self>) {
+        let query = self.log_filter.read(cx).text().to_lowercase();
+        self.visible_log = (self.problems_only || !query.is_empty()).then(|| {
+            (0..self.log.len())
+                .filter(|&i| {
+                    let line = &self.log[i];
+                    (!self.problems_only || matches!(line.kind, LineKind::Warn | LineKind::Err))
+                        && (query.is_empty() || line.text.to_lowercase().contains(&query))
+                })
+                .collect()
+        });
+        cx.notify();
+    }
+
+    fn clear_log_filter(&mut self, cx: &mut Context<Self>) {
+        self.problems_only = false;
+        self.log_filter.update(cx, |i, cx| i.set_text("", cx));
+        self.refilter_log(cx);
+    }
+
+    /// Rows shown in the log view.
+    fn log_rows(&self) -> usize {
+        self.visible_log.as_ref().map_or(self.log.len(), Vec::len)
+    }
+
+    /// The `log` index shown at `row`.
+    fn log_index(&self, row: usize) -> usize {
+        self.visible_log.as_ref().map_or(row, |v| v[row])
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.status, Status::Running(_))
+    }
+
+    /// The chosen type, or the detected one when set to auto.
+    fn resolved_type(&self) -> Option<FileType> {
+        let file = self.file.as_ref()?;
+        self.intype.or(file.detected)
+    }
+
+    fn set_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.occupied = None;
+        self.notice = None;
+        let absolute = std::path::absolute(path);
+        let path = absolute.as_deref().unwrap_or(path);
+        let file = SelectedFile::new(path);
+        self.intype = file.detected;
+        self.file = Some(file);
+
+        let current_out = self.out.read(cx).text();
+        if (current_out.is_empty() || Some(&current_out) == self.auto_out.as_ref())
+            && let (Some(parent), Some(stem)) = (path.parent(), path.file_stem())
+        {
+            let out = parent
+                .join(format!("{}_out", stem.to_string_lossy()))
+                .display()
+                .to_string();
+            self.out.update(cx, |i, cx| i.set_text(out.clone(), cx));
+            self.auto_out = Some(out);
+        }
+        self.scan_tickets(path, cx);
+        cx.notify();
+    }
+
+    fn clear_file(&mut self, cx: &mut Context<Self>) {
+        self.occupied = None;
+        self.file = None;
+        self.forget_ticket(cx);
+        cx.notify();
+    }
+
+    /// Clears an auto-filled title key; a typed one is kept.
+    fn forget_ticket(&mut self, cx: &mut Context<Self>) {
+        if let TicketNote::Found { key, .. } = &self.ticket
+            && *key == self.titlekey.read(cx).text()
+        {
+            self.titlekey.update(cx, |i, cx| i.set_text("", cx));
+        }
+        self.ticket = TicketNote::None;
+    }
+
+    /// Fills the title key from a ticket next to an NCA, unless the user typed one.
+    fn scan_tickets(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.forget_ticket(cx);
+        if self.resolved_type() != Some(FileType::Nca) || !self.titlekey.read(cx).text().is_empty()
+        {
+            return;
+        }
+        let tickets = path.parent().map(ticket::find).unwrap_or_default();
+        match tickets.as_slice() {
+            [] => {}
+            [one] => self.use_ticket(one, cx),
+            many => self.ticket = TicketNote::Ambiguous(many.len()),
+        }
+    }
+
+    fn use_ticket(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let file: SharedString = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+            .into();
+        self.ticket = match ticket::read(path) {
+            Ok(TitleKey::Common(key)) => {
+                self.titlekey
+                    .update(cx, |i, cx| i.set_text(key.clone(), cx));
+                TicketNote::Found { key, file }
+            }
+            Ok(TitleKey::Personalized) => TicketNote::Personalized(file),
+            Err(e) => TicketNote::Unreadable(format!("{file}: {e}").into()),
+        };
+        cx.notify();
+    }
+
+    fn pick_path(
+        &self,
+        directory: bool,
+        on_pick: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: !directory,
+            directories: directory,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            let _ = this.update(cx, |this, cx| match picked {
+                Ok(Ok(Some(mut paths))) => {
+                    if let Some(path) = paths.pop() {
+                        on_pick(this, path, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => this.show_notice(format!("Couldn't open the file dialog: {e}"), cx),
+                Err(_) => this.show_notice("The file dialog closed unexpectedly", cx),
+            });
+        })
+        .detach();
+    }
+
+    fn browse_file(&mut self, cx: &mut Context<Self>) {
+        self.pick_path(false, |this, path, cx| this.set_file(&path, cx), cx);
+    }
+
+    fn browse_into(&mut self, input: Entity<TextInput>, directory: bool, cx: &mut Context<Self>) {
+        self.pick_path(
+            directory,
+            move |_, path, cx| input.update(cx, |i, cx| i.set_text(path.display().to_string(), cx)),
+            cx,
+        );
+    }
+
+    fn can_run(&self, extract: bool, cx: &App) -> bool {
+        self.file.is_some()
+            && !self.running()
+            && self.inputs.allows(self.resolved_type(), extract)
+            && (!extract || !self.out.read(cx).text().is_empty())
+    }
+
+    fn run(&mut self, extract: bool, cx: &mut Context<Self>) {
+        self.start(extract, Destination::Check, cx);
+    }
+
+    fn start(&mut self, extract: bool, destination: Destination, cx: &mut Context<Self>) {
+        // Fresh, in case the keyset changed on disk since the last check.
+        self.check_inputs(cx);
+        if !self.can_run(extract, cx) {
+            return;
+        }
+        let keys = self.keys.read(cx).text();
+        let titlekey = self.titlekey.read(cx).text();
+        let Some(file) = self.file.as_ref().map(|f| f.path.clone()) else {
+            return;
+        };
+        let intype = self.resolved_type();
+        let mut out = None;
+        let mut created_out = false;
+        if extract {
+            let requested = PathBuf::from(self.out.read(cx).text());
+            if !matches!(destination, Destination::Check)
+                && self.occupied.as_ref().map(|o| &o.path) != Some(&requested)
+            {
+                return;
+            }
+            match output::prepare(&requested, destination) {
+                Ok(Some(prepared)) => {
+                    out = Some(prepared.path);
+                    created_out = prepared.created;
+                }
+                Ok(None) => {
+                    self.occupied = Some(Occupied {
+                        sibling: output::next_sibling(&requested),
+                        path: requested,
+                    });
+                    cx.notify();
+                    return;
+                }
+                Err(e) => {
+                    self.reset_results(cx);
+                    self.push(
+                        LineKind::Err,
+                        format!("Can't prepare {}: {e}", requested.display()),
+                        cx,
+                    );
+                    self.status = Status::failed(&self.log);
+                    return;
+                }
+            }
+        }
+        self.occupied = None;
+        if let Err(e) = config::save_keys(&keys) {
+            self.show_notice(format!("Couldn't save the keyset path: {e}"), cx);
+        }
+        self.reset_results(cx);
+
+        let key_path = (!keys.is_empty() && !self.inputs.missing_keyset)
+            .then(|| std::path::absolute(&keys).unwrap_or_else(|_| PathBuf::from(&keys)));
+        let args = build_args(&Request {
+            file: &file,
+            keys: &key_path
+                .as_deref()
+                .map(|p| p.to_string_lossy())
+                .unwrap_or_default(),
+            out: out.as_deref(),
+            intype,
+            titlekey: if self.inputs.invalid_title_key {
+                ""
+            } else {
+                &titlekey
+            },
+            flags: self.flags,
+        });
+        self.push(LineKind::Cmd, display_command(&args), cx);
+
+        let job = match Job::spawn(&args, out.as_deref()) {
+            Ok(job) => job,
+            Err(e) => {
+                self.push(LineKind::Err, format!("Failed to start hactool: {e}"), cx);
+                self.status = Status::failed(&self.log);
+                return;
+            }
+        };
+        self.status = Status::Running(ActiveJob {
+            job,
+            start: Instant::now(),
+            out,
+            created_out,
+            stopping: false,
+        });
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                if !matches!(this.update(cx, |this, cx| this.poll(cx)), Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Returns whether the job is still running.
+    fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+        let Status::Running(active) = &mut self.status else {
+            return false;
+        };
+        let finished = active.job.try_finish();
+        let lines = active.job.take_lines();
+        if !lines.is_empty() {
+            let follow = self.log_at_bottom();
+            for line in lines {
+                self.append(line);
+            }
+            self.refilter_log(cx);
+            if follow {
+                self.jump_to_latest();
+            }
+        }
+        // Every tick, for the elapsed timer.
+        cx.notify();
+
+        let Some(result) = finished else { return true };
+        let Status::Running(active) = std::mem::replace(&mut self.status, Status::Idle) else {
+            unreachable!()
+        };
+        let errors: usize = self
+            .log
+            .iter()
+            .filter(|l| l.kind == LineKind::Err)
+            .map(|l| l.repeats)
+            .sum();
+        let outcome = match result {
+            _ if active.stopping => Outcome::Stopped,
+            Ok(s) if s.success() && errors == 0 => Outcome::Ok,
+            Ok(s) if s.success() => Outcome::Errors(errors),
+            Ok(s) => Outcome::Failed(s.code()),
+            Err(e) => {
+                self.push(
+                    LineKind::Err,
+                    format!("Couldn't get hactool's exit status: {e}"),
+                    cx,
+                );
+                Outcome::Failed(None)
+            }
+        };
+        if active.out.is_none() && matches!(outcome, Outcome::Ok | Outcome::Errors(_)) {
+            self.summary = info::summarize(
+                self.log
+                    .iter()
+                    .filter(|line| line.kind == LineKind::Out)
+                    .map(|line| line.text.as_ref()),
+            );
+            self.refilter(cx);
+            if !self.summary.is_empty() && matches!(outcome, Outcome::Ok) {
+                self.view = View::Summary;
+            }
+        }
+        let has_output = active.out.as_deref().is_some_and(output::has_files);
+        let mut out = active.out;
+        // Don't leave behind an empty folder that this run made.
+        if !matches!(outcome, Outcome::Ok)
+            && !has_output
+            && active.created_out
+            && let Some(dir) = &out
+        {
+            match std::fs::remove_dir(dir) {
+                Ok(()) => out = None,
+                Err(e) => self.push(
+                    LineKind::Warn,
+                    format!("Couldn't remove the empty folder {}: {e}", dir.display()),
+                    cx,
+                ),
+            }
+        }
+        self.status = Status::Finished {
+            elapsed: active.start.elapsed(),
+            outcome,
+            has_output,
+            out,
+            first_error: first_error(&self.log),
+        };
+        false
+    }
+
+    /// Whether the log is scrolled to its end, as of the last layout.
+    fn log_at_bottom(&self) -> bool {
+        let state = self.log_scroll.0.borrow();
+        let handle = &state.base_handle;
+        handle.offset().y + handle.max_offset().y <= px(1.)
+    }
+
+    fn jump_to_latest(&mut self) {
+        if let Some(last) = self.log_rows().checked_sub(1) {
+            self.log_scroll.scroll_to_item(last, ScrollStrategy::Bottom);
+        }
+    }
+
+    fn show_log_line(&mut self, ix: usize, cx: &mut Context<Self>) {
+        // Rows are log indices only when unfiltered.
+        self.clear_log_filter(cx);
+        self.view = View::Log;
+        self.highlight = Some(ix);
+        self.log_scroll
+            .scroll_to_item_strict(ix, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    fn reset_results(&mut self, cx: &mut Context<Self>) {
+        self.log.clear();
+        self.log_scroll = UniformListScrollHandle::new();
+        self.files_scroll = UniformListScrollHandle::new();
+        self.rows_scroll = UniformListScrollHandle::new();
+        self.meta_scroll = ScrollHandle::new();
+        self.highlight = None;
+        self.summary = Summary::default();
+        self.view = View::Log;
+        self.size_order = SizeOrder::Listed;
+        self.copied = None;
+        self.filter.update(cx, |i, cx| i.set_text("", cx));
+        self.refilter(cx);
+        self.clear_log_filter(cx);
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let Status::Running(active) = &mut self.status else {
+            return;
+        };
+        active.stopping = true;
+        if let Err(e) = active.job.kill() {
+            active.stopping = false;
+            self.push(LineKind::Err, format!("Couldn't stop hactool: {e}"), cx);
+        }
+    }
+
+    fn clear_log(&mut self, cx: &mut Context<Self>) {
+        if !self.running() {
+            self.reset_results(cx);
+            self.status = Status::Idle;
+        }
+    }
+
+    fn push(&mut self, kind: LineKind, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.append(LogLine::new(kind, text));
+        self.refilter_log(cx);
+    }
+
+    /// Folds a warning or error into the previous line when it repeats it.
+    fn append(&mut self, line: LogLine) {
+        if matches!(line.kind, LineKind::Warn | LineKind::Err)
+            && let Some(last) = self.log.last_mut()
+            && last.kind == line.kind
+            && last.text == line.text
+        {
+            last.repeats += line.repeats;
+        } else {
+            self.log.push(line);
+        }
+    }
+
+    fn copy(&mut self, id: impl Into<SharedString>, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let id = id.into();
+        self.copied = Some(id.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied.as_ref() == Some(&id) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn copy_view(&mut self, cx: &mut Context<Self>) {
+        let text = match self.view {
+            View::Log => {
+                let lines: Vec<String> = (0..self.log_rows())
+                    .map(|row| self.log[self.log_index(row)].copy_text())
+                    .collect();
+                lines.join("\n")
+            }
+            View::Summary => {
+                let mut lines: Vec<String> = self
+                    .summary
+                    .rows
+                    .iter()
+                    .map(|r| format!("{}: {}", r.label, r.value))
+                    .collect();
+                lines.extend(self.visible_files.iter().map(|&i| {
+                    let file = &self.summary.files[i];
+                    let mut fields = vec![file.path.clone(), human_size(file.size)];
+                    fields.extend(file.verification.map(String::from));
+                    fields.join("\t")
+                }));
+                lines.join("\n")
+            }
+        };
+        self.copy("view", text, cx);
+    }
+
+    fn copied_label(&self, id: &str, label: &'static str) -> &'static str {
+        if self.copied.as_ref().is_some_and(|c| c.as_ref() == id) {
+            "Copied"
+        } else {
+            label
+        }
+    }
+
+    fn paste_path(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            self.show_notice("The clipboard has no text to open", cx);
+            return;
+        };
+        self.open_path(Path::new(text.trim().trim_matches('"')), cx);
+    }
+
+    /// Opens `path` if it's a file, else says why not.
+    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if path.is_file() {
+            self.set_file(path, cx);
+        } else if path.is_dir() {
+            self.show_notice("That's a folder; open a file inside it", cx);
+        } else {
+            let name = ellipsize(&path.display().to_string(), 60);
+            self.show_notice(format!("No file at {name}"), cx);
+        }
+    }
+
+    fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        self.notice = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref() == Some(&text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn clear_filter(&mut self, cx: &mut Context<Self>) {
+        self.filter.update(cx, |i, cx| i.set_text("", cx));
+    }
+}
+
+impl Focusable for HactoolGui {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for HactoolGui {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.compact = window.viewport_size().height < px(COMPACT_HEIGHT);
+        let title: SharedString = match &self.file {
+            Some(file) => format!("{} — hactool", file.name).into(),
+            None => "hactool".into(),
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
+        // "Jump to latest" depends on the scroll position; refresh once a pending scroll lands.
+        if self.log_scroll.0.borrow().deferred_scroll_to_item.is_some() {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        let keys_hint = self.keys_hint(&self.keys.read(cx).text());
+        let out_text = self.out.read(cx).text();
+        let occupied = self
+            .occupied
+            .as_ref()
+            .filter(|o| o.path == Path::new(&out_text))
+            .map(|o| self.render_occupied(o, cx).into_any_element());
+
+        div()
+            .key_context("HactoolGui")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenFile, _, cx| this.browse_file(cx)))
+            .on_action(cx.listener(|this, _: &RunInspect, _, cx| this.run(false, cx)))
+            .on_action(cx.listener(|this, _: &RunExtract, _, cx| this.run(true, cx)))
+            .on_action(cx.listener(|this, _: &Stop, _, cx| this.stop(cx)))
+            .on_action(cx.listener(|this, _: &ClearLog, _, cx| this.clear_log(cx)))
+            .on_action(cx.listener(|this, _: &PastePath, _, cx| this.paste_path(cx)))
+            .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {
+                let input = match this.view {
+                    View::Summary if !this.summary.files.is_empty() => &this.filter,
+                    View::Log if !this.log.is_empty() => &this.log_filter,
+                    _ => return,
+                };
+                window.focus(&input.focus_handle(cx), cx);
+            }))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| {
+                ui::set_keyboard_focus(true);
+                window.focus_next(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| {
+                ui::set_keyboard_focus(true);
+                window.focus_prev(cx);
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                let Some(drag) = &this.scroll_drag else {
+                    return;
+                };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.scroll_drag = None;
+                    return;
+                }
+                ui::drag_thumb(
+                    &drag.handle,
+                    e.position.y - drag.handle.bounds().top() - drag.grab,
+                );
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.scroll_drag = None),
+            )
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
+                if ui::set_keyboard_focus(false) {
+                    cx.notify();
+                }
+            }))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(theme::DROP_TARGET)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                let paths = paths.paths();
+                let path = paths.iter().find(|p| p.is_file()).or(paths.first());
+                if let Some(path) = path {
+                    this.open_path(path, cx);
+                }
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::BG))
+            .text_color(rgb(theme::TEXT))
+            .text_size(px(13.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(if self.compact { 8. } else { 12. }))
+                    .p(px(if self.compact { 12. } else { 16. }))
+                    .child(self.render_file_card(cx))
+                    .child(self.render_field_row(
+                        "Output",
+                        &self.out,
+                        None,
+                        |this, cx| this.browse_into(this.out.clone(), true, cx),
+                        cx,
+                    ))
+                    .children(occupied)
+                    .child(self.render_field_row(
+                        "Keys",
+                        &self.keys,
+                        keys_hint,
+                        |this, cx| this.browse_into(this.keys.clone(), false, cx),
+                        cx,
+                    ))
+                    .child(self.render_toolbar(cx))
+                    .when(self.show_options, |d| d.child(self.render_options(cx)))
+                    .child(self.render_results(cx)),
+            )
+            .child(self.render_status(cx))
+    }
+}

@@ -1,0 +1,697 @@
+use super::*;
+
+impl HactoolGui {
+    pub(super) fn render_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.log.is_empty() {
+            let shortcuts = [
+                (format!("{MOD_KEY}+O"), "open a file"),
+                (format!("{MOD_KEY}+V"), "paste a file path"),
+                (format!("{MOD_KEY}+I"), "inspect contents"),
+                (format!("{MOD_KEY}+E"), "extract"),
+                ("Esc".into(), "stop"),
+            ];
+            return panel().flex().items_center().justify_center().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(ui::SMALL_TEXT))
+                    .text_color(rgb(theme::MUTED))
+                    .children(shortcuts.into_iter().map(|(keys, what)| {
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(70.))
+                                    .flex()
+                                    .justify_end()
+                                    .text_color(rgb(theme::SUBTLE))
+                                    .child(keys),
+                            )
+                            .child(what)
+                    })),
+            );
+        }
+
+        let body = match self.view {
+            View::Summary => self.render_summary(cx).into_any_element(),
+            View::Log => self.render_log(cx).into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .child(self.render_results_header(cx))
+            .child(body)
+    }
+
+    pub(super) fn render_results_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let detail = match self.view {
+            View::Summary if !self.summary.files.is_empty() => format!(
+                "{} of {} files",
+                self.visible_files.len(),
+                self.summary.files.len()
+            ),
+            View::Summary if self.summary.files_unlisted() => {
+                "hactool doesn't list files for archives this large; extract to see them".into()
+            }
+            View::Summary => String::new(),
+            View::Log if self.visible_log.is_some() => {
+                format!("{} of {} lines", self.log_rows(), self.log.len())
+            }
+            View::Log => format!("{} lines", self.log.len()),
+        };
+        let copy_label = match self.view {
+            View::Summary => "Copy summary",
+            View::Log => "Copy log",
+        };
+        let view_tab = |id, label, view| {
+            tab(id, label, self.view == view).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.view = view;
+                    cx.notify();
+                },
+            ))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .map(|d| {
+                if self.summary.is_empty() {
+                    // A lone view is a heading, not a switch.
+                    d.child(
+                        div()
+                            .px(px(11.))
+                            .text_size(px(ui::SMALL_TEXT))
+                            .child("Raw output"),
+                    )
+                } else {
+                    d.child(view_tab("view-summary", "Summary", View::Summary))
+                        .child(view_tab("view-log", "Raw output", View::Log))
+                }
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .map(ui::single_line)
+                    .text_size(px(ui::SMALL_TEXT))
+                    .text_color(rgb(theme::MUTED))
+                    .child(detail),
+            )
+            .child(
+                button(
+                    "copy-view",
+                    self.copied_label("view", copy_label),
+                    ButtonStyle::Ghost,
+                    true,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy_view(cx))),
+            )
+            .child(
+                button("clear", "Clear", ButtonStyle::Ghost, !self.running())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_log(cx))),
+            )
+    }
+
+    pub(super) fn render_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let metadata_row = |row: &info::InfoRow| {
+            div()
+                .w_full()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .map(ui::single_line)
+                        .text_color(rgb(theme::SUBTLE))
+                        .child(row.label.clone()),
+                )
+                .child(div().flex_none().child(row.value.clone()))
+        };
+
+        if self.summary.files.is_empty() {
+            return panel()
+                .p_2()
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(
+                            uniform_list(
+                                "info-summary",
+                                self.summary.rows.len(),
+                                cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                                    this.summary.rows[range].iter().map(metadata_row).collect()
+                                }),
+                            )
+                            .track_scroll(&self.rows_scroll)
+                            .size_full(),
+                        )
+                        .children(self.scrollbar(
+                            "rows-thumb",
+                            self.rows_scroll.0.borrow().base_handle.clone(),
+                            cx,
+                        )),
+                );
+        }
+
+        let query = self.filter.read(cx).text();
+        let has_verification = self.summary.files.iter().any(|f| f.verification.is_some());
+        let sort_label = match self.size_order {
+            SizeOrder::Listed => "Size",
+            SizeOrder::Largest => "Size ↓",
+            SizeOrder::Smallest => "Size ↑",
+        };
+
+        let metadata = if self.compact {
+            // Full list in the tooltip.
+            let pairs: Vec<String> = self
+                .summary
+                .rows
+                .iter()
+                .map(|r| format!("{} {}", r.label, r.value))
+                .collect();
+            div()
+                .id("info-rows")
+                .flex_none()
+                .px_1()
+                .map(ui::single_line)
+                .text_size(px(ui::SMALL_TEXT))
+                .text_color(rgb(theme::SUBTLE))
+                .tooltip(tooltip(pairs.join("\n")))
+                .child(pairs.join(" · "))
+                .into_any_element()
+        } else {
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    div()
+                        .id("info-rows")
+                        .max_h(px(112.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.meta_scroll)
+                        .px_1()
+                        .children(self.summary.rows.iter().map(metadata_row)),
+                )
+                .children(self.scrollbar("meta-thumb", self.meta_scroll.clone(), cx))
+                .into_any_element()
+        };
+
+        let sort = focusable(
+            div()
+                .id("sort-size")
+                .w(px(SIZE_COL_W))
+                .flex()
+                .flex_none()
+                .justify_end()
+                .px_1()
+                .rounded(px(ui::RADIUS))
+                .border_1()
+                .border_color(transparent_black())
+                .text_size(px(ui::SMALL_TEXT))
+                .text_color(rgb(theme::MUTED))
+                .cursor_pointer()
+                .when(self.size_order != SizeOrder::Listed, |d| {
+                    d.text_color(rgb(theme::ACCENT))
+                })
+                .hover(|s| s.text_color(rgb(theme::TEXT))),
+        )
+        .child(sort_label)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.size_order = this.size_order.next();
+            this.refilter(cx);
+        }));
+
+        let filter = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(self.filter.clone())
+            .when(!query.is_empty(), |d| {
+                d.child(
+                    button("clear-filter", "Clear filter", ButtonStyle::Ghost, true)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_filter(cx))),
+                )
+            });
+
+        // Compact: no column header; sorting sits beside the filter.
+        let (filter, header) = if self.compact {
+            (filter.child(sort), None)
+        } else {
+            let header = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .h(px(24.))
+                .px_1()
+                .border_b_1()
+                .border_color(rgb(theme::BORDER))
+                .text_size(px(ui::SMALL_TEXT))
+                .text_color(rgb(theme::MUTED))
+                .child(div().flex_1().min_w_0().child("Path"))
+                .child(sort)
+                .when(has_verification, |d| {
+                    d.child(div().w(px(HASH_COL_W)).child("Hash"))
+                })
+                .child(div().w(px(COPY_COL_W)));
+            (filter, Some(header))
+        };
+
+        let table = if self.visible_files.is_empty() {
+            div()
+                .flex()
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(rgb(theme::SUBTLE))
+                .child(format!("No files match “{query}”"))
+                .child(
+                    button(
+                        "clear-filter-empty",
+                        "Clear filter",
+                        ButtonStyle::Secondary,
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.clear_filter(cx))),
+                )
+                .into_any_element()
+        } else {
+            let list = uniform_list(
+                "files",
+                self.visible_files.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    this.visible_files[range]
+                        .iter()
+                        .map(|&i| {
+                            let file = &this.summary.files[i];
+                            let copy_id: SharedString = format!("path-{i}").into();
+                            let path = file.path.clone();
+                            div()
+                                .w_full()
+                                .h(px(26.))
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_1()
+                                .rounded(px(ui::RADIUS))
+                                .hover(|s| s.bg(rgb(theme::FIELD)))
+                                .child(path_cell(&file.path))
+                                .child(
+                                    div()
+                                        .w(px(SIZE_COL_W))
+                                        .flex()
+                                        .justify_end()
+                                        .px_1()
+                                        .text_color(rgb(theme::SUBTLE))
+                                        .child(human_size(file.size)),
+                                )
+                                .when(has_verification, |d| {
+                                    d.child(
+                                        div()
+                                            .w(px(HASH_COL_W))
+                                            .text_size(px(ui::SMALL_TEXT))
+                                            .text_color(rgb(match file.verification {
+                                                Some("GOOD") => theme::OK,
+                                                Some(_) => theme::ERR,
+                                                None => theme::MUTED,
+                                            }))
+                                            .child(file.verification.unwrap_or("—")),
+                                    )
+                                })
+                                .child(
+                                    div().w(px(COPY_COL_W)).flex().justify_end().child(
+                                        button(
+                                            ("copy-path", i),
+                                            this.copied_label(&copy_id, "Copy path"),
+                                            ButtonStyle::Ghost,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                                this.copy(copy_id.clone(), path.clone(), cx)
+                                            }),
+                                        ),
+                                    ),
+                                )
+                        })
+                        .collect()
+                }),
+            );
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list.track_scroll(&self.files_scroll).size_full())
+                .children(self.scrollbar(
+                    "files-thumb",
+                    self.files_scroll.0.borrow().base_handle.clone(),
+                    cx,
+                ))
+                .into_any_element()
+        };
+
+        panel()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .when(!self.summary.rows.is_empty(), |d| d.child(metadata))
+            .child(filter)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .children(header)
+                    .child(table),
+            )
+    }
+
+    /// A draggable thumb over the right edge of a scrolled area, if it overflows.
+    pub(super) fn scrollbar(
+        &self,
+        id: &'static str,
+        handle: ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (top, height) = ui::scroll_thumb(&handle)?;
+        Some(
+            div()
+                .id(id)
+                .absolute()
+                .top(top)
+                .right(px(1.))
+                .w(px(6.))
+                .h(height)
+                .rounded_full()
+                .bg(rgb(theme::BORDER))
+                .hover(|s| s.bg(rgb(theme::MUTED)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let grab = e.position.y - handle.bounds().top() - top;
+                        this.scroll_drag = Some(ThumbDrag {
+                            handle: handle.clone(),
+                            grab,
+                        });
+                    }),
+                ),
+        )
+    }
+
+    pub(super) fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.log_rows();
+        let filtered = self.visible_log.is_some();
+        // The list sizes its scroll width from one line. Bytes approximate the monospace width.
+        let widest = (0..rows).max_by_key(|&row| self.log[self.log_index(row)].text.len());
+
+        let filter = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(self.log_filter.clone())
+            .child(
+                chip("problems-only", "Warnings & errors", self.problems_only).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.problems_only = !this.problems_only;
+                        this.refilter_log(cx);
+                    }),
+                ),
+            )
+            .when(filtered, |d| {
+                d.child(
+                    button("clear-log-filter", "Clear filter", ButtonStyle::Ghost, true).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.clear_log_filter(cx)),
+                    ),
+                )
+            });
+
+        let lines = if rows == 0 {
+            div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(theme::SUBTLE))
+                .child("No lines match")
+                .into_any_element()
+        } else {
+            uniform_list(
+                "log",
+                rows,
+                cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                    range
+                        .map(|row| {
+                            let ix = this.log_index(row);
+                            let line = &this.log[ix];
+                            let color = match line.kind {
+                                LineKind::Cmd => theme::ACCENT,
+                                LineKind::Out => theme::TEXT,
+                                LineKind::Warn => theme::WARN,
+                                LineKind::Err => theme::ERR,
+                            };
+                            div()
+                                .h(px(18.))
+                                .flex()
+                                .gap_2()
+                                .px_1()
+                                .whitespace_nowrap()
+                                .text_color(rgb(color))
+                                .when(this.highlight == Some(ix), |d| d.bg(rgb(theme::HOVER)))
+                                .child(line.text.clone())
+                                .when(line.repeats > 1, |d| {
+                                    d.child(
+                                        div()
+                                            .text_color(rgb(theme::MUTED))
+                                            .child(format!("×{}", line.repeats)),
+                                    )
+                                })
+                        })
+                        .collect()
+                }),
+            )
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .with_width_from_item(widest)
+            .track_scroll(&self.log_scroll)
+            .size_full()
+            .into_any_element()
+        };
+
+        panel()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .child(filter)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(ui::SMALL_TEXT))
+                    .child(lines)
+                    .children(self.scrollbar(
+                        "log-thumb",
+                        self.log_scroll.0.borrow().base_handle.clone(),
+                        cx,
+                    )),
+            )
+            .when(rows > 0 && !self.log_at_bottom(), |d| {
+                d.child(
+                    div().absolute().bottom(px(10.)).right(px(16.)).child(
+                        button(
+                            "jump-latest",
+                            "Jump to latest ↓",
+                            ButtonStyle::Secondary,
+                            true,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.jump_to_latest();
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                )
+            })
+    }
+
+    pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let secs = |d: Duration| format!("{:.1}s", d.as_secs_f32());
+        let (color, text) = match &self.status {
+            Status::Idle => (theme::MUTED, "Ready".to_string()),
+            Status::Running(active) => (
+                theme::ACCENT,
+                format!("Running… {}", secs(active.start.elapsed())),
+            ),
+            Status::Finished {
+                elapsed, outcome, ..
+            } => match outcome {
+                Outcome::Ok => (theme::OK, format!("Finished in {}", secs(*elapsed))),
+                Outcome::Errors(1) => (
+                    theme::WARN,
+                    format!("Finished with 1 error in {}", secs(*elapsed)),
+                ),
+                Outcome::Errors(n) => (
+                    theme::WARN,
+                    format!("Finished with {n} errors in {}", secs(*elapsed)),
+                ),
+                Outcome::Failed(Some(code)) => {
+                    (theme::ERR, format!("Failed with exit code {code}"))
+                }
+                Outcome::Failed(None) => (theme::ERR, "Failed".to_string()),
+                Outcome::Stopped => (theme::WARN, "Stopped".to_string()),
+            },
+        };
+
+        let (error, open) = match &self.status {
+            Status::Finished {
+                outcome,
+                out,
+                has_output,
+                first_error,
+                ..
+            } => {
+                let ok = matches!(outcome, Outcome::Ok);
+                let error = first_error.filter(|_| !ok);
+                let open = out.clone().filter(|_| ok || *has_output).map(|out| {
+                    let label = if ok {
+                        "Open folder"
+                    } else {
+                        "Open partial output"
+                    };
+                    (out, label)
+                });
+                (error, open)
+            }
+            _ => (None, None),
+        };
+
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .min_h(px(32.))
+            .px_4()
+            .border_t_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::PANEL))
+            .text_size(px(ui::SMALL_TEXT))
+            .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(div().flex_none().text_color(rgb(theme::SUBTLE)).child(text))
+                    .when_some(self.notice.clone(), |d, notice| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .map(ui::single_line)
+                                .text_color(rgb(theme::WARN))
+                                .child(notice),
+                        )
+                    })
+                    .when_some(error, |d, ix| {
+                        d.child(
+                            div()
+                                .id("first-error")
+                                .min_w_0()
+                                .map(ui::single_line)
+                                .text_color(rgb(theme::ERR))
+                                .tooltip(tooltip(self.log[ix].text.clone()))
+                                .child(self.log[ix].text.clone()),
+                        )
+                    }),
+            )
+            .when_some(error, |d, ix| {
+                d.child(
+                    button("show-error", "Show in log", ButtonStyle::Ghost, true).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.show_log_line(ix, cx)),
+                    ),
+                )
+            })
+            .when_some(open, |d, (out, label)| {
+                d.child(
+                    div()
+                        .id("out-name")
+                        .min_w_0()
+                        .max_w(px(220.))
+                        .map(ui::single_line)
+                        .text_color(rgb(theme::MUTED))
+                        .tooltip(tooltip(out.display().to_string()))
+                        .child(file_name(&out)),
+                )
+                .child(
+                    button("open-out", label, ButtonStyle::Ghost, true)
+                        .on_click(move |_, _, cx| cx.open_with_system(&out)),
+                )
+            })
+    }
+}
+
+/// Dims the partition prefix (e.g. `secure:/`) and truncates only the name.
+fn path_cell(path: &str) -> impl IntoElement {
+    let (prefix, name) = match path.rfind('/') {
+        Some(i) => path.split_at(i + 1),
+        None => ("", path),
+    };
+    div()
+        .id(SharedString::from(format!("path:{path}")))
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .font_family(theme::MONO_FONT)
+        .text_size(px(ui::SMALL_TEXT))
+        .tooltip(tooltip(path.to_string()))
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme::MUTED))
+                .child(prefix.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .map(ui::single_line)
+                .child(name.to_string()),
+        )
+}
+
+fn panel() -> gpui::Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .rounded(px(ui::PANEL_RADIUS))
+        .bg(rgb(theme::PANEL))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+}

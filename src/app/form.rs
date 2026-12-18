@@ -1,0 +1,398 @@
+use super::*;
+
+impl HactoolGui {
+    pub(super) fn ticket_hint(&self, cx: &App) -> Option<(u32, SharedString)> {
+        let current = self.titlekey.read(cx).text();
+        if self.inputs.invalid_title_key {
+            return Some((theme::ERR, "Enter exactly 32 hexadecimal digits".into()));
+        }
+        match &self.ticket {
+            TicketNote::Found { key, file } if *key == current => {
+                Some((theme::SUBTLE, format!("From {file}").into()))
+            }
+            _ if !current.is_empty() => None,
+            TicketNote::Personalized(file) => Some((
+                theme::WARN,
+                format!("{file} is personalized to one console, so its key can't be used").into(),
+            )),
+            TicketNote::Ambiguous(n) => Some((
+                theme::WARN,
+                format!("{n} tickets in this folder; browse to pick one").into(),
+            )),
+            TicketNote::Unreadable(msg) => Some((theme::ERR, msg.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn options_summary(&self, cx: &App) -> String {
+        let detected = self.file.as_ref().and_then(|f| f.detected);
+        let mut parts = vec![match self.intype {
+            None => "type: auto".to_string(),
+            Some(t) if detected == Some(t) => format!("type: {} (detected)", t.name()),
+            Some(t) => format!("type: {}", t.name()),
+        }];
+        let flags = [
+            (self.flags.verify, "verify"),
+            (self.flags.raw, "raw"),
+            (self.flags.dev, "dev keys"),
+            (self.flags.listromfs, "list romfs"),
+            (
+                !self.inputs.invalid_title_key && !self.titlekey.read(cx).text().is_empty(),
+                "title key",
+            ),
+        ];
+        parts.extend(
+            flags
+                .iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, name)| name.to_string()),
+        );
+        if self.inputs.invalid_title_key {
+            parts.push("invalid title key".into());
+        }
+        parts.join(" · ")
+    }
+
+    pub(super) fn render_file_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let card = focusable(div().id("file-card"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .h(px(if self.compact { 44. } else { 72. }))
+            .px_4()
+            .rounded(px(ui::PANEL_RADIUS))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::PANEL))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(theme::FIELD)))
+            .drag_over::<ExternalPaths>(|s, _, _, _| {
+                s.border_color(rgb(theme::ACCENT))
+                    .bg(rgb(theme::DROP_TARGET))
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.browse_file(cx)));
+
+        let Some(file) = &self.file else {
+            return card.border_dashed().justify_center().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .child("Drop a file here, or click to browse")
+                    .when(!self.compact, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(ui::SMALL_TEXT))
+                                .text_color(rgb(theme::MUTED))
+                                .child("NSP · XCI · NCA · RomFS · KIP · NSO · save · package1/2"),
+                        )
+                    }),
+            );
+        };
+
+        card.tooltip(tooltip(file.path.display().to_string()))
+            .child(
+                div()
+                    .size(px(if self.compact { 28. } else { 42. }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(rgb(theme::FIELD))
+                    .text_color(rgb(theme::ACCENT))
+                    .text_size(px(if self.compact { 9. } else { 11. }))
+                    .font_weight(FontWeight::BOLD)
+                    .child(file.ext.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .map(ui::single_line)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(file.name.clone()),
+                    )
+                    .when(!self.compact, |d| {
+                        d.child(
+                            div()
+                                .map(ui::single_line)
+                                .text_size(px(ui::SMALL_TEXT))
+                                .text_color(rgb(theme::MUTED))
+                                .child(file.dir.clone()),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(theme::SUBTLE))
+                    .child(file.size.clone()),
+            )
+            .child(
+                button("clear-file", "✕", ButtonStyle::Ghost, true).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.clear_file(cx);
+                    },
+                )),
+            )
+    }
+
+    pub(super) fn render_field_row(
+        &self,
+        name: &'static str,
+        input: &Entity<TextInput>,
+        hint: Option<(u32, SharedString)>,
+        on_browse: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(label(name))
+                    .child(input.clone())
+                    .child(
+                        button(name, "Browse", ButtonStyle::Secondary, true).on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| on_browse(this, cx)),
+                        ),
+                    ),
+            )
+            .when_some(hint, |d, (color, text)| {
+                d.child(
+                    div()
+                        .pl(px(ui::FIELD_INDENT))
+                        .text_size(px(ui::SMALL_TEXT))
+                        .text_color(rgb(color))
+                        .child(text),
+                )
+            })
+    }
+
+    pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options_toggle = focusable(div().id("options-toggle"))
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            // Keeps the text on the label column despite the focus-ring padding.
+            .ml(px(-5.))
+            .px_1()
+            .rounded(px(ui::RADIUS))
+            .border_1()
+            .border_color(transparent_black())
+            .cursor_pointer()
+            .text_color(rgb(theme::SUBTLE))
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.show_options = !this.show_options;
+                cx.notify();
+            }))
+            .child(if self.show_options {
+                "▾  Options"
+            } else {
+                "▸  Options"
+            })
+            .child(
+                div()
+                    .map(ui::single_line)
+                    .text_size(px(ui::SMALL_TEXT))
+                    .text_color(rgb(theme::MUTED))
+                    .child(self.options_summary(cx)),
+            );
+
+        let actions = if self.running() {
+            div().child(
+                button("stop", "Stop", ButtonStyle::Secondary, true)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx))),
+            )
+        } else {
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button(
+                        "inspect",
+                        "Inspect",
+                        ButtonStyle::Secondary,
+                        self.can_run(false, cx),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(false, cx))),
+                )
+                .child(
+                    button(
+                        "extract",
+                        "Extract",
+                        ButtonStyle::Primary,
+                        self.can_run(true, cx),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(true, cx))),
+                )
+        };
+
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(options_toggle)
+            .child(actions)
+    }
+
+    pub(super) fn render_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let detected = self.file.as_ref().and_then(|f| f.detected);
+        let choices = std::iter::once(None).chain(FileType::ALL.map(Some));
+        let types = choices.enumerate().map(|(i, ty)| {
+            chip(
+                ("type", i),
+                ty.map_or("auto", FileType::name),
+                self.intype == ty,
+            )
+            .when(ty.is_some() && detected == ty && self.intype != ty, |c| {
+                c.border_dashed().border_color(rgb(theme::ACCENT))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.intype = ty;
+                cx.notify();
+            }))
+        });
+
+        macro_rules! flag {
+            ($label:literal, $field:ident) => {
+                chip($label, $label, self.flags.$field).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.flags.$field = !this.flags.$field;
+                        cx.notify();
+                    },
+                ))
+            };
+        }
+
+        let row = |name: &'static str| div().flex().items_center().gap_2().child(label(name));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(ui::PANEL_RADIUS))
+            .bg(rgb(theme::PANEL))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(label("Type").pt(px(3.)))
+                    .child(div().flex().flex_1().flex_wrap().gap_1().children(types)),
+            )
+            .child(
+                row("Flags").child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(flag!("verify hashes", verify))
+                        .child(flag!("keep raw", raw))
+                        .child(flag!("dev keys", dev))
+                        .child(flag!("list romfs", listromfs)),
+                ),
+            )
+            .child(self.render_field_row(
+                "Title key",
+                &self.titlekey,
+                self.ticket_hint(cx),
+                |this, cx| this.pick_path(false, |this, path, cx| this.use_ticket(&path, cx), cx),
+                cx,
+            ))
+    }
+
+    pub(super) fn keys_hint(&self, keys: &str) -> Option<(u32, SharedString)> {
+        let keyless = self
+            .resolved_type()
+            .filter(|t| t.inspects_without_keys())
+            .map(|t| t.name().to_uppercase());
+        if self.inputs.missing_keyset {
+            let text = match (&keyless, &self.file) {
+                (Some(f), _) => format!(
+                    "Keyset file not found · Extract is blocked, but {f} can be inspected without keys"
+                ),
+                (None, Some(_)) => "Keyset file not found · Inspect and Extract are blocked".into(),
+                (None, None) => "Keyset file not found".into(),
+            };
+            return Some((theme::ERR, text.into()));
+        }
+        if keys.is_empty() {
+            return Some(match keyless {
+                Some(f) => (
+                    theme::SUBTLE,
+                    format!("No keyset needed to inspect {f}").into(),
+                ),
+                None => (
+                    theme::WARN,
+                    "No keyset: encrypted content can't be decrypted".into(),
+                ),
+            });
+        }
+        None
+    }
+
+    pub(super) fn render_occupied(
+        &self,
+        occupied: &Occupied,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let max = if self.compact { 16 } else { 28 };
+        let name = ellipsize(&file_name(&occupied.path), max);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(!self.compact, |d| d.pl(px(ui::FIELD_INDENT)))
+            .child(
+                div()
+                    .id("occupied")
+                    .text_color(rgb(theme::WARN))
+                    .tooltip(tooltip(occupied.path.display().to_string()))
+                    .child(if self.compact {
+                        format!("{name} isn't empty.")
+                    } else {
+                        format!("{name} already contains files.")
+                    }),
+            )
+            .when_some(occupied.sibling.as_deref(), |d, sibling| {
+                d.child(
+                    button(
+                        "fresh",
+                        format!("Extract to {}", ellipsize(&file_name(sibling), max)),
+                        ButtonStyle::Secondary,
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start(true, Destination::Sibling, cx)
+                    })),
+                )
+            })
+            .child(
+                button("reuse", "Extract here anyway", ButtonStyle::Ghost, true).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.start(true, Destination::Reuse, cx)
+                    }),
+                ),
+            )
+    }
+}
