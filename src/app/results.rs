@@ -139,8 +139,11 @@ impl HactoolGui {
 
     /// A metadata row; clicking the value copies it.
     fn metadata_row(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // Wide enough for "Number of files" and partition names.
+        const LABEL_COL_W: f32 = 150.;
         let row = &self.summary.rows[i];
         let id: SharedString = format!("row-{i}").into();
+        let copied = self.copied.as_ref() == Some(&id);
         let value = row.value.clone();
         div()
             .w_full()
@@ -150,8 +153,8 @@ impl HactoolGui {
             .gap_3()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .w(px(LABEL_COL_W))
+                    .flex_none()
                     .truncate()
                     .text_color(rgb(theme::SUBTLE))
                     .child(row.label.clone()),
@@ -159,21 +162,28 @@ impl HactoolGui {
             .child(
                 div()
                     .id(id.clone())
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .px_1()
                     .rounded(px(ui::RADIUS))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(theme::FIELD)))
-                    .tooltip(tooltip("Copy"))
-                    .child(if self.copied.as_ref() == Some(&id) {
-                        "Copied".to_string()
-                    } else {
-                        row.value.clone()
-                    })
+                    // Gone once copied, so it doesn't cover the confirmation.
+                    .when(!copied, |d| d.tooltip(tooltip("Click to copy")))
+                    .child(row.value.clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.copy(id.clone(), value.clone(), cx)
                     })),
             )
+            .when(copied, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(ui::SMALL_TEXT))
+                        .text_color(rgb(theme::OK))
+                        .child("Copied"),
+                )
+            })
     }
 
     pub(super) fn render_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
